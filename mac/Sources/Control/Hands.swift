@@ -469,7 +469,7 @@ final class Hands: @unchecked Sendable {
         if why != nil, Safety.few {
             let words = names.contains(where: Safety.isVague) ? target?.element.flatMap(dialog(around:)) : nil
             let page = target?.web == true ? window.flatMap(reader.element(for:)).flatMap { Address.of($0, pid: pid) } : nil
-            why = Safety.finalRisk(pid: pid, host: page.flatMap { URLComponents(string: $0)?.host }, title: window?.title ?? "", names: names, button: target?.facts?.role == kAXButtonRole, dialog: words, what: what, reason: reason, marked: step.risky == true, command: runs(step, target, reason))
+            why = Safety.finalRisk(pid: pid, host: page.flatMap { URLComponents(string: $0)?.host }, title: window?.title ?? "", names: names, named: named, button: target?.facts?.role == kAXButtonRole, dialog: words, what: what, reason: reason, marked: step.risky == true, command: runs(step, target, reason))
         }
         // A step with an approval must be the one he approved, even if it looks harmless now.
         if why == nil, step.approval == nil { job.authorized = true; return }

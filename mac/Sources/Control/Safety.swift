@@ -78,12 +78,12 @@ enum Safety {
     }
 
     /// The same question when he wants to be asked less. `names` are on the thing itself, `what` is Riff's description, `reason` is about the action, and `command` is what a terminal would run.
-    static func finalRisk(pid: pid_t, host: String?, title: String, names: [String], button: Bool, dialog: String?, what: String, reason: String?, marked: Bool, command: String?) -> String? {
+    static func finalRisk(pid: pid_t, host: String?, title: String, names: [String], named: Bool, button: Bool, dialog: String?, what: String, reason: String?, marked: Bool, command: String?) -> String? {
         // A long name is a row or a title, unless it's a button.
         if let word = (names.filter { button || $0.count <= 40 } + [dialog].compactMap { $0 }).lazy.compactMap({ find(final, $0) }).first { return "it says \"\(word)\"" }
         if let reason, reason.hasPrefix("the button Return") { return reason }
         // His own agents: a message there reaches nobody else, whatever it's about. Only an icon goes by Riff's description.
-        if listed(pid, agents) || host.map(agentSites.contains) == true { return names.isEmpty && reason == nil ? find(final, what).map { "Riff's description says \"\($0)\"" } : nil }
+        if listed(pid, agents) || host.map(agentSites.contains) == true { return !named && reason == nil ? find(final, what).map { "Riff's description says \"\($0)\"" } : nil }
         if let word = find(final, what) { return "Riff's description says \"\(word)\"" }
         if isTerminal(pid) || reason == "it runs a command" { // or one inside a page
             guard let command else { return nil }
@@ -92,8 +92,8 @@ enum Safety {
         if bundle(pid) == "com.apple.MobileSMS", isRegular(title) { return nil }
         if marked { return "Riff marked it as risky" }
         if let reason, reason.contains("send") || reason.contains("undo") { return reason }
-        if let word = names.lazy.compactMap({ find(sending, $0) }).first { return "it says \"\(word)\"" }
-        return names.isEmpty && clickRisk(what) != nil ? find(sending, what).map { "Riff's description says \"\($0)\"" } : nil
+        if let word = (names + [dialog].compactMap { $0 }).lazy.compactMap({ find(sending, $0) }).first { return "it says \"\(word)\"" }
+        return !named && clickRisk(what) != nil ? find(sending, what).map { "Riff's description says \"\($0)\"" } : nil
     }
     /// Everyone in the conversation, so a group with a stranger in it still asks.
     private static func isRegular(_ title: String) -> Bool {
