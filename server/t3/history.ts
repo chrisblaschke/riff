@@ -3,7 +3,7 @@
 import { isHis, OWNER, SAID } from "../owner.ts";
 import type { Thread } from "./threads.ts";
 
-type Call = (tool: string, args: Record<string, unknown>) => Promise<any>;
+type Call = (tool: string, args: Record<string, unknown>, signal?: AbortSignal) => Promise<any>;
 type Hit = { host: string; environmentId?: string; threadId: string; projectId: string; title: string; link: string; source: string; snippet?: string; messageCreatedAt?: string };
 type Line = { type: string; runId: string; position: number; text: string; updatedAt: string; textTruncated?: boolean };
 type Evidence = { thread: Thread; score: number; covered: boolean; excerpts: string[]; date: string };
@@ -124,8 +124,9 @@ export class History {
 			if (left <= 0) throw new Error("T3 search timed out.");
 			const timer = Promise.withResolvers<never>();
 			const id = setTimeout(() => timer.reject(new Error("T3 search timed out.")), Math.min(left, args.environmentId || name === "t3_environment_links" ? 900 : 2500));
-			try { return await Promise.race([this.call(name, args), timer.promise]); }
-			finally { clearTimeout(id); }
+			const stop = new AbortController();
+			try { return await Promise.race([this.call(name, args, AbortSignal.any([signal, stop.signal])), timer.promise]); }
+			finally { clearTimeout(id); stop.abort(); }
 		};
 		const { clear, matches } = await findHistory(call, query, this.peers);
 		signal.throwIfAborted();

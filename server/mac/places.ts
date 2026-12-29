@@ -5,6 +5,7 @@ import { isHis, isOwner, NO_MAC, OWNER } from "../owner.ts";
 import { homedir } from "node:os";
 import { ask, text } from "../astra.ts";
 import { directory, peers, type Thread } from "../t3/threads.ts";
+import { unless } from "../t3/mcp.ts";
 import { known, look, openPage, pageLine, readPages, type Known } from "./pages.ts";
 import type { Home } from "./where.ts";
 import { eyes, hand, MAC, quoted } from "./warm.ts";
@@ -432,7 +433,7 @@ export const allThreads = () => [...rows.values(), ...theirs.values()];
 /** The machines to look on. A teammate's own only when he named one. */
 export const machines = (away: boolean) => hosts.filter(h => away || !h.theirs);
 /** What's new on teammates' machines, as far as they answer in time. */
-export async function lookAway(ms: number) { if (Date.now() - theirsAt > 15_000) await Promise.race([others(), Bun.sleep(ms)]); }
+export async function lookAway(ms: number, signal: AbortSignal) { if (Date.now() - theirsAt > 15_000) await unless(Promise.race([others(), Bun.sleep(ms)]), signal); }
 const people = () => [...new Map(allThreads().flatMap(r => r.person ? [[r.person.id, r.person] as const] : [])).values()];
 export const teammate = (words: string) => teammatesOne(words);
 export const teammates = () => people().filter(p => !isOwner(p.id)).map(p => p.name);

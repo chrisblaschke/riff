@@ -1,9 +1,10 @@
 // What was said and done inside one T3 thread: messages, commands, their results and its helpers' work. T3's own search
 // only covers messages, so an answer that turned up in a tool's output can't be found with it.
 import { isHis, OWNER } from "../owner.ts";
+import { unless } from "./mcp.ts";
 import { safe } from "../mac/chat.ts";
 
-type Call = (tool: string, args: Record<string, unknown>) => Promise<any>;
+type Call = (tool: string, args: Record<string, unknown>, signal?: AbortSignal) => Promise<any>;
 type At = { threadId: string; environmentId?: string };
 type Item = { position: number; type: string; title?: string; text?: string; updatedAt: string; status?: string; commandDescription?: string; subagentId?: string };
 type Found = { from: string; at: string; text: string };
@@ -17,7 +18,7 @@ const terms = (q: string) => [...new Set(words(q).filter(w => !filler.has(w)).ma
 const who = (i: Item) => i.type === "user_message" ? OWNER : i.type === "assistant_message" ? "Agent" : i.type === "reasoning" ? "Agent's thinking" : `Agent's ${i.commandDescription ?? i.title ?? i.type.replaceAll("_", " ")}`;
 
 /** What was read of a thread stays in memory, never on disk, as positions don't move: the next question only needs what's new. */
-type Kept = { thread?: any; items: Map<number, Item>; top: number; most: number; at: number; kids: string[]; reading?: Promise<void> };
+type Kept = { thread?: any; items: Map<number, Item>; top: number; most: number; at: number; kids: string[]; /** `users` are the questions waiting for it. It stops when the last one gives up, unless it was started ahead of any. */ reading?: { done: Promise<void>; stop: AbortController; users: number; ahead: boolean } };
 const kept = new Map<string, Kept>(), THREADS = 40;
 function keep(at: At): Kept {
 	const id = `${at.environmentId ?? ""}/${at.threadId}`, k = kept.get(id) ?? { items: new Map(), top: 0, most: 0, at: 0, kids: [] };
@@ -26,8 +27,8 @@ function keep(at: At): Kept {
 }
 const live = (s?: string) => !/^(?:completed|failed|cancelled|interrupted)$/.test(s ?? "");
 /** The opening, and the newest items. Pages overlap when items are short, so each position counts once. */
-async function load(call: Call, at: At, most: number, long: number) {
-	const k = keep(at), read = (more: object) => call("t3_thread_read", { ...at, view: "activity", limit: STEP, runLimit: 1, maxCharsPerItem: long, ...more });
+async function load(call: Call, at: At, most: number, long: number, signal: AbortSignal) {
+	const k = keep(at); k.at = 0; const read = (more: object) => call("t3_thread_read", { ...at, view: "activity", limit: STEP, runLimit: 1, maxCharsPerItem: long, ...more }, signal);
 	const take = (p: any) => { for (const i of p?.items ?? []) k.items.set(i.position, i); };
 	// The last few, and any still going when they were read, may say more by now.
 	for (const [p, i] of k.items) if (p > k.top - 4 || i.status && live(i.status)) k.items.delete(p);
@@ -35,16 +36,16 @@ async function load(call: Call, at: At, most: number, long: number) {
 	const first = await read({}); take(first); k.thread = first.thread; k.top = Math.max(first.earlierPosition ?? 0, ...first.items.map((i: Item) => i.position)); k.most = most;
 	const todo: number[] = []; for (let p = first.earlierPosition ?? 0; p > 0 && todo.length * STEP < most; p -= STEP) todo.push(p);
 	await Promise.all([opening, ...Array.from({ length: AT_ONCE }, async () => {
-		for (let p; (p = todo.shift()) !== undefined;) {
+		for (let p; !signal.aborted && (p = todo.shift()) !== undefined;) {
 			// A page of very long items comes back short, so ask again for the rest of it.
-			for (let before = p, n = 0; before > p - STEP && before > 0 && n < STEP; n++) {
+			for (let before = p, n = 0; before > p - STEP && before > 0 && n < STEP && !signal.aborted; n++) {
 				if (k.items.has(before - 1)) { before--; n--; continue; }
 				const page = await read({ beforePosition: before }).catch(() => undefined); if (!page?.items.length) break;
 				take(page); before = page.items[0].position;
 			}
 		}
 	})]);
-	k.at = performance.now();
+	signal.throwIfAborted(); k.at = performance.now();
 }
 const inOrder = (k: Kept) => [...k.items.values()].filter(i => i.text?.trim()).sort((a, b) => a.position - b.position);
 
@@ -63,33 +64,35 @@ function around(s: string, q: Map<string, number>, size: number) {
 const tidy = (s: string) => safe(s).replace(/[ \t]+/g, " ").replace(/\n{2,}/g, "\n").trim();
 
 /** Its helpers are read side by side, and share the few places in T3's line. */
-function inLine(call: Call): Call {
+function inLine(call: Call, signal: AbortSignal): Call {
 	let going = 0; const waiting: (() => void)[] = [];
 	return async (tool, args) => {
-		if (going >= AT_ONCE) await new Promise<void>(r => waiting.push(r)); else going++;
-		try { return await call(tool, args); } finally { const next = waiting.shift(); if (next) next(); else going--; }
+		signal.throwIfAborted(); if (going >= AT_ONCE) await new Promise<void>(r => waiting.push(r)); else going++;
+		try { signal.throwIfAborted(); return await call(tool, args, signal); } finally { const next = waiting.shift(); if (next) next(); else going--; }
 	};
 }
-/** Reads a thread and its helpers, or what's new in them. Started while he's still talking, so it's there by the time it's asked for.
- *  It isn't stopped with the request, as whatever he asks next has use for it. */
-export function readAhead(from: Call, at: At): Promise<void> {
-	const k = keep(at); if (k.reading) return k.reading; if (k.at && performance.now() - k.at < 1500) return Promise.resolve();
-	const call = inLine(from);
-	return k.reading = (async () => {
-		await load(call, at, MOST, 8000);
+/** Reads a thread and its helpers, or what's new in them. Undefined when that was only just done. */
+function reading(from: Call, at: At) {
+	const k = keep(at); if (k.reading && !k.reading.stop.signal.aborted) return k.reading; if (k.at && performance.now() - k.at < 1500) return;
+	const stop = new AbortController(), { signal } = stop, call = inLine(from, signal);
+	const r = k.reading = { stop, users: 0, ahead: false, done: (async () => {
+		await load(call, at, MOST, 8000, signal);
 		// A delegated helper's thread has the id of its step here. Another's is asked for by title, as T3 lists only some 25 threads at a time, whatever the limit.
 		const steps = [...new Map(inOrder(k).filter(i => i.type === "subagent").reverse().map(i => [i.subagentId ?? i.title, i])).values()].slice(0, HELPERS);
 		const ids = await Promise.all(steps.map(async i => i.subagentId?.startsWith("node:delegated-task:") ? [i.subagentId.replace("node", "thread")] : !i.title ? [] :
 			call("t3_thread_list", { ...at.environmentId && { environmentId: at.environmentId }, allProjects: true, includeSubagents: true, titleContains: i.title, limit: 20 }).then(r => (r.threads as any[]).filter(t => t.parentThreadId === at.threadId).map(t => t.threadId as string), () => [])));
 		k.kids = [...new Set(ids.flat())].slice(0, HELPERS);
-		await Promise.all(k.kids.map(threadId => { const kid = keep({ ...at, threadId }); if (!kid.at || live(kid.thread?.status) || performance.now() - kid.at > 60_000) return load(call, { ...at, threadId }, STEP * 5, 5000).catch(() => {}); }));
-	})().finally(() => { k.reading = undefined; });
+		await Promise.all(k.kids.map(threadId => { const kid = keep({ ...at, threadId }); if (!kid.at || live(kid.thread?.status) || performance.now() - kid.at > 60_000) return load(call, { ...at, threadId }, STEP * 5, 5000, signal).catch(() => {}); }));
+	})().finally(() => { if (k.reading === r) k.reading = undefined; }) };
+	r.done.catch(() => {}); return r;
 }
+/** Started while he's still talking, so it's there by the time it's asked for. It isn't stopped with that request, as whatever he asks next has use for it. */
+export function readAhead(call: Call, at: At) { const r = reading(call, at); if (r) r.ahead = true; }
 /** Without a query: what it was asked, and where it got to. */
 export async function within(call: Call, at: At, query: string, signal: AbortSignal, ms = 2800) {
-	const k = keep(at), stop = Promise.withResolvers<void>(), quit = () => stop.resolve(); signal.addEventListener("abort", quit, { once: true });
+	const k = keep(at), r = reading(call, at);
 	// He's waiting, and T3 can be busy: after a while it's whatever has come in.
-	try { await Promise.race([readAhead(call, at), stop.promise, Bun.sleep(ms)]); } finally { signal.removeEventListener("abort", quit); }
+	if (r) { r.users++; const end = AbortSignal.any([signal, AbortSignal.timeout(ms)]); try { await unless(r.done, end); } catch (e) { if (!end.aborted && !k.thread) throw e; } finally { if (!--r.users && !r.ahead) r.stop.abort(); } }
 	signal.throwIfAborted(); if (!k.thread) throw new Error("T3 is slow to answer. Try again.");
 	const main = { thread: k.thread, items: inOrder(k), cut: Array.from({ length: Math.min(k.top, k.most) }, (_, n) => k.top - n).some(p => !k.items.has(p)) || k.top > k.most + 4 }, by = main.thread.startedBy?.personId, q = terms(query);
 	const kids = k.kids.map(threadId => keep({ ...at, threadId })).filter(k => k.thread?.parentThreadId === at.threadId && k.thread.relationshipToParent !== "fork" && (isHis(k.thread) || k.thread.startedBy?.personId === by)).map(k => ({ thread: k.thread, items: inOrder(k) }));

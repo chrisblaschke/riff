@@ -44,6 +44,14 @@ interface StoredToken {
   revoked?: boolean;
 }
 
+/** Stops waiting for something the moment `signal` ends, whether or not that can be stopped itself. */
+export function unless<T>(p: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return p;
+  const stop = Promise.withResolvers<never>(), end = () => stop.reject(signal.reason);
+  if (signal.aborted) end(); else signal.addEventListener("abort", end, { once: true });
+  return Promise.race([p, stop.promise]).finally(() => signal.removeEventListener("abort", end));
+}
+
 export class T3RevokedError extends Error {}
 
 const b64url = (buf: Buffer) => buf.toString("base64url");
@@ -166,7 +174,7 @@ export class T3 {
     this.token = stored && Date.parse(stored.expiresAt) > Date.now() ? stored : await login(this.cfg);
   }
 
-  private async post(body: unknown): Promise<{ status: number; json?: any; headers: Headers }> {
+  private async post(body: unknown, signal?: AbortSignal): Promise<{ status: number; json?: any; headers: Headers }> {
     await this.ensureToken();
     const token = this.token!;
     const res = await fetch(`${this.cfg.base}/mcp`, {
@@ -179,7 +187,7 @@ export class T3 {
         ...(this.sessionId ? { "mcp-session-id": this.sessionId } : {}),
       },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(60_000),
+      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(60_000)]) : AbortSignal.timeout(60_000),
     });
     if (res.status === 401) await this.handleUnauthorized(token);
     const text = await res.text();
@@ -267,14 +275,15 @@ export class T3 {
     }
   }
 
-  /** Call one MCP tool; returns structuredContent (or parsed text). */
-  async call<T = any>(name: string, args: Record<string, unknown> = {}): Promise<T> {
+  /** Call one MCP tool; returns structuredContent (or parsed text). `signal` ends this call only, never the sign-in others share. */
+  async call<T = any>(name: string, args: Record<string, unknown> = {}, signal?: AbortSignal): Promise<T> {
     for (let attempt = 0; attempt < 2; attempt++) {
-      if (!this.sessionId || this.init) await this.initialize();
+      signal?.throwIfAborted();
+      if (!this.sessionId || this.init) await unless(this.initialize(), signal);
       const r = await this.post({
         jsonrpc: "2.0", id: this.nextId++, method: "tools/call",
         params: { name, arguments: args },
-      });
+      }, signal);
       if (r.status === 404 || r.status === 400 && /session/i.test(JSON.stringify(r.json ?? ""))) {
         this.sessionId = undefined; // session expired on the server; start a new one
         continue;

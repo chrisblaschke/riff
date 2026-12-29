@@ -4,7 +4,7 @@ import { goTo, load, type Row } from "../server/mac/places.ts";
 import { Worker } from "../server/mac/worker.ts";
 import { T3App } from "../server/t3/app.ts";
 import { findThreads } from "../server/t3/find.ts";
-import { within } from "../server/t3/within.ts";
+import { readAhead, within } from "../server/t3/within.ts";
 
 const signal = new AbortController().signal, DAY = 86_400_000, now = Date.now(), rik = { id: "rik", name: "Rik Marlow" };
 const row = (id: string, title: string, project: string, created: number, at: number, more: Partial<Row> = {}): Row => ({ id, title, project, env: "local", host: "", created: now - created * DAY, at: now - at * DAY, ...more });
@@ -58,4 +58,20 @@ test("a fact only in a tool's output, or only in a helper's thread, is found fro
 	};
 	const read = async (_: string, a: any) => threads[a.threadId], find = async (q: string) => (await within(read, { threadId: "top" }, q, signal)).found.map((f: any) => f.text);
 	expect((await find("vent relay percent"))[0]).toContain("41 percent"); expect(await find("brass hinge size")).toEqual(["The hinge is brass, size nine."]);
+});
+
+test("giving up on a slow thread stops its reads and starts no more, but not what was started ahead of the question", async () => {
+	const go = async (threadId: string, ahead: boolean) => {
+		const stop = new AbortController(), asked: string[] = []; let stopped = 0;
+		const slow = (_: string, a: any, s?: AbortSignal) => new Promise<any>((ok, no) => {
+			asked.push(a.threadId); s?.addEventListener("abort", () => { if (a.threadId !== threadId) stopped++; no(s.reason); }, { once: true });
+			setTimeout(ok, 30, { thread: { title: a.threadId, status: "completed", parentThreadId: a.threadId === threadId ? undefined : threadId }, earlierPosition: 0, items: a.threadId === threadId ? Array.from({ length: 7 }, (_, n) => ({ position: n, type: "subagent", title: "Look", text: "x", updatedAt: "1", subagentId: `node:delegated-task:${n}` })) : [] });
+		});
+		if (ahead) readAhead(slow, { threadId });
+		const got = within(slow, { threadId }, "budget", stop.signal).catch(e => e.name); setTimeout(() => stop.abort(), 45);
+		expect(await got).toBe("AbortError"); await Bun.sleep(120);
+		return { helpers: asked.filter(t => t !== threadId).length, stopped };
+	};
+	expect(await go("slow1", false)).toEqual({ helpers: 5, stopped: 5 }); // the two still in line never start
+	expect((await go("slow2", true)).helpers).toBeGreaterThanOrEqual(7);
 });

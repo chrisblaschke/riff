@@ -4,6 +4,7 @@
 // search is quick and comes first, recall also finds other wordings. Both print one record to a line, "- [id] …", cut short, and get prints records whole.
 import { existsSync } from "node:fs";
 import { ROOT } from "./owner.ts";
+import { unless } from "./t3/mcp.ts";
 import { safe } from "./mac/chat.ts";
 
 const COMMAND = (process.env.RIFF_MEMORY ?? "").split(" ").filter(Boolean);
@@ -11,7 +12,8 @@ export const remembers = COMMAND.length > 0;
 
 async function run(args: string[], cwd: string, signal: AbortSignal) {
 	const p = Bun.spawn([...COMMAND, ...args], { cwd, stdin: "ignore", stdout: "pipe", stderr: "ignore", signal });
-	const out = await new Response(p.stdout).text();
+	// Something it started can hold its output open after it's gone.
+	const out = await unless(new Response(p.stdout).text(), signal);
 	return await p.exited ? undefined : out.trim();
 }
 /** Without a project it's looked up from the folder of the thread in front. */

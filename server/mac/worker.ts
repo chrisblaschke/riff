@@ -99,7 +99,7 @@ export class Worker {
 	/** His T3 window. */ app: Pick<T3App, "state" | "run"> & Partial<Pick<T3App, "threads" | "openThread">> = t3app;
 	onNews?: (n: News) => void;
 	constructor(private dir: Dir = directory, private path: string | null = file, private every = 2500, private retry = [300, 1500, 4000], private title = "Riff’s worker") {
-		this.history = new History((name, args) => dir.t3.call(name, args), peers);
+		this.history = new History((name, args, signal) => dir.t3.call(name, args, signal), peers);
 		this.feedback = new Pins(path && dirname(path) + "/feedback.json");
 		if (path) try {
 			const saved = JSON.parse(readFileSync(path, "utf8")) as State | Book;
@@ -195,7 +195,7 @@ export class Worker {
 		return !thread || thread === "last" ? await this.status(true) ?? "No job yet." : readStatus(t3, ref(this.#named(thread)));
 	}
 
-	readonly call = (name: string, args: Record<string, unknown>) => this.dir.t3.call(name, args);
+	readonly call = (name: string, args: Record<string, unknown>, signal?: AbortSignal) => this.dir.t3.call(name, args, signal);
 	/** A thread to read, not to write in, so what he's on now will do even if he switched while talking. */
 	async reading(name: string, r: Route): Promise<Thread> {
 		const { shown, seen } = r;
@@ -205,11 +205,11 @@ export class Worker {
 		throw new Error(choices.length ? "Which one? " + JSON.stringify(choices.map(t => { const id = "h" + crypto.randomUUID().slice(0, 6); this.history.remember(id, t); return { id, title: t.title, project: t.project }; })) : "No thread of his has that name. Find it with threads first, then give its id.");
 	}
 	/** Starts reading what's in front of him while he's still talking. */
-	readAhead(state?: AppState) { const s = state?.thread; if (!s) return; const t = threadAt(s); void readAhead(this.call, { threadId: t.threadId, ...t.environmentId && { environmentId: t.environmentId } }).catch(() => {}); }
-	/** Where the work in front of him lives, for looking up what's remembered about it. */
-	async folder(r: Route) {
-		const t = await this.reading("here", r), t3 = this.dir.t3;
-		const [read, projects] = await Promise.all([t3.call("t3_thread_read", { ...ref(t), limit: 1, runLimit: 1 }), t3.call("t3_project_list", { ...t.environmentId && { environmentId: t.environmentId }, limit: 200 })]);
+	readAhead(state?: AppState) { const s = state?.thread; if (!s) return; const t = threadAt(s); readAhead(this.call, { threadId: t.threadId, ...t.environmentId && { environmentId: t.environmentId } }); }
+	/** Where the work in front of him lives, for looking up what's remembered about it. A path on another machine means nothing here. */
+	async folder(r: Route, signal: AbortSignal) {
+		const t = await this.reading("here", r), t3 = this.dir.t3; if (t.host || t.environmentId) return;
+		const [read, projects] = await Promise.all([t3.call("t3_thread_read", { threadId: t.threadId, limit: 1, runLimit: 1 }, signal), t3.call("t3_project_list", { limit: 200 }, signal)]);
 		return (read.thread.worktreePath ?? projects.projects.find((p: any) => p.id === read.thread.projectId)?.workspaceRoot) as string | undefined;
 	}
 	selected(r: Route) { return this.#selected(r, true); }

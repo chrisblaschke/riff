@@ -12,7 +12,7 @@ export const ROOT = process.env.RIFF_WORKER_ROOT?.replace(/(?<=.)\/+$/, "") || h
 /** Where the browser reaches this server. */
 export const URL_HERE = (process.env.RIFF_PUBLIC_URL || `http://localhost:${process.env.PORT ?? 18470}`).replace(/\/$/, "");
 /** His T3 person id. On a T3 shared with other people, only threads he started count as his. */
-const PERSON = process.env.RIFF_T3_PERSON;
+export const PERSON = process.env.RIFF_T3_PERSON;
 export const isOwner = (personId?: string) => !!PERSON && personId === PERSON;
 export const isHis = (t: { startedBy?: { personId?: string } | null }) => !PERSON || !t.startedBy || t.startedBy.personId === PERSON;
 /** Marks the owner's own words in a message to T3, and finds them again in its history. */
