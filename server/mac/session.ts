@@ -704,10 +704,18 @@ export class MacSession {
 				if (!this.listening || this.#held || typeof m.id !== "string" || m.id.length > 64 || typeof m.pcm !== "string") break;
 				this.#dictating?.abort();
 				const off = this.#dictating = new AbortController(), { gen, id } = m;
-				void dictate(m.pcm, AbortSignal.any([off.signal, AbortSignal.timeout(20_000)])).catch(() => "").then(text => {
-					if (this.listening && gen === this.#gen && !off.signal.aborted)
-						this.write(JSON.stringify({ type: "dictated", gen, id, text })); // not a chat entry
-				});
+				const signal = AbortSignal.any([off.signal, AbortSignal.timeout(20_000)]);
+				const finish = (text: string, error?: "cancelled" | "timeout" | "failed") => {
+					if (this.#dictating !== off) return;
+					this.#dictating = undefined;
+					signal.removeEventListener("abort", abort);
+					if (!this.#closed && gen === this.#gen)
+						this.write(JSON.stringify({ type: "dictated", gen, id, text, error })); // not a chat entry
+				};
+				// Stop can be spoken: the Mac may still be waiting in this very generation.
+				const abort = () => finish("", off.signal.aborted ? "cancelled" : "timeout");
+				signal.addEventListener("abort", abort, { once: true });
+				void dictate(m.pcm, signal).then(text => finish(text), () => finish("", "failed"));
 				break;
 			}
 			case "company": this.#company = m.on === true; break;

@@ -11,5 +11,6 @@ export async function dictate(pcm: string, signal: AbortSignal, transcribe = ask
 	if (!take.some(sample => Math.abs(sample) > 80)) return "";
 	const r = await transcribe({ system, parts: [audio(take)], signal });
 	const { text } = JSON.parse(r.text.replace(/^```(?:json)?\s*|\s*```$/g, ""));
-	return typeof text === "string" && text.length <= 8000 ? text.replace(/[\p{Cc}\u2028\u2029]+/gu, " ").trim() : "";
+	if (typeof text !== "string" || text.length > 8000) throw new Error("Invalid dictation response");
+	return text.replace(/[\p{Cc}\u2028\u2029]+/gu, " ").trim();
 }

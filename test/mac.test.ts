@@ -50,6 +50,23 @@ function app(planner: typeof plan, displays: object[] = [], recognize: () => Pro
 	return { mac, send, typed, view, frames, reply, readback, messages, calls, batches, inputs, close: () => mac.close() };
 }
 
+test("dictation reports cancellation immediately on same-generation Stop and ignores late words", async () => {
+	const a = app(scripted()), words = Promise.withResolvers<string>();
+	const transcribe = spyOn(await import("../server/mac/dictation.ts"), "dictate").mockImplementation(() => words.promise);
+	try {
+		a.send({ type: "listen", on: true });
+		a.send({ type: "dictate", id: "one", pcm: "clip" });
+		a.send({ type: "user", did: "stop" });
+		const replies = () => a.messages.filter(m => m.type === "dictated");
+		expect(replies()).toEqual([{ type: "dictated", id: "one", gen: 1, text: "", error: "cancelled" }]);
+		words.resolve("too late"); await tick();
+		expect(replies()).toHaveLength(1);
+		transcribe.mockRejectedValueOnce(new Error("service unavailable"));
+		a.send({ type: "dictate", id: "two", pcm: "clip" }); await tick();
+		expect(replies().at(-1)).toMatchObject({ id: "two", error: "failed", text: "" });
+	} finally { transcribe.mockRestore(); a.close(); }
+});
+
 test("act before the plan finishes; batch the rest", async () => {
 	const gate = Promise.withResolvers<void>(), keys = { act: "keys", app: "Notes", keys: "cmd+n" };
 	const a = app(async (_, onStep) => {

@@ -418,7 +418,7 @@ final class Session: ObservableObject, @unchecked Sendable {
         switch type {
         case "call": call(message, current, stops)
         case "dictated":
-            if current, let id = message["id"] as? String, let words = message["text"] as? String { dictation.receive(id, words) }
+            if current, let id = message["id"] as? String, let words = message["text"] as? String { dictation.receive(id, words, error: message["error"] as? String) }
         case "mute": voice.hush()
         case "muted":                       // he said to stop listening
             guard current else { return }

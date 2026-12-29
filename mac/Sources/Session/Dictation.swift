@@ -99,9 +99,13 @@ final class Dictation: @unchecked Sendable {
     }
     func cancel() { if let take = current.value { finish(take, nil) } }
 
-    func receive(_ id: String, _ words: String) {
+    func receive(_ id: String, _ words: String, error: String? = nil) {
         queue.async { [self] in
             guard let take = current.value, take.sent, take.id == id, active(take), let field = take.field else { return }
+            if let error {
+                if error == "cancelled" { return finish(take, nil) }
+                return finish(take, error == "timeout" ? "Dictation timed out" : "Couldn’t transcribe · try again")
+            }
             let text = words.components(separatedBy: CharacterSet.controlCharacters.union(.newlines)).joined(separator: " ").trimmingCharacters(in: .whitespaces)
             guard !text.isEmpty, text.utf16.count <= 8000 else { return finish(take, "No clear dictation") }
             guard field == Field.focused(), active(take) else { return finish(take, "Focus changed · nothing typed") }
@@ -112,7 +116,7 @@ final class Dictation: @unchecked Sendable {
 
     /// Never focus, click or submit. Pin the actual AX element and its selection, not a window title.
     private struct Field: Equatable {
-        let pid: pid_t, element: Element, selection: NSRange?
+        let pid: pid_t, element: Element, selection: NSRange?, useSelection: Bool
         // A non-activating panel can own the keyboard while the app behind it still has a selected field.
         static func keyboard() -> Element? {
             guard !IsSecureEventInputEnabled(), !onMain({ NSApp?.keyWindow != nil }),
@@ -123,23 +127,24 @@ final class Dictation: @unchecked Sendable {
         static func focused() -> Field? {
             guard let element = keyboard(), Safety.refusal(pid: element.pid) == nil,
                   let facts = Facts.read(element)?.facts, facts.text, facts.enabled, !facts.password else { return nil }
-            let pid = element.pid
+            // Chromium editors and terminals can accept keys without advertising a writable AX value.
+            let pid = element.pid, web = Reader().isWeb(pid)
+            let useSelection = !web && element.settable(kAXSelectedTextAttribute)
+            guard useSelection || web || Safety.isTerminal(pid) || element.settable(kAXValueAttribute) else { return nil }
             var range = CFRange(), selection: NSRange?
             if let v = element.value(kAXSelectedTextRangeAttribute), CFGetTypeID(v) == AXValueGetTypeID(),
                AXValueGetValue(v as! AXValue, .cfRange, &range) { selection = NSRange(location: range.location, length: range.length) }
-            return Field(pid: pid, element: element, selection: selection)
+            return Field(pid: pid, element: element, selection: selection, useSelection: useSelection)
         }
         func insert(_ text: String, whileActive: () -> Bool) -> Bool {
             func safe() -> Bool {
                 Self.keyboard() == element && element.string(kAXSubroleAttribute) != kAXSecureTextFieldSubrole &&
                 CGEventSource.flagsState(.hidSystemState).isDisjoint(with: [.maskCommand, .maskControl, .maskAlternate, .maskShift]) && whileActive()
             }
-            let web = Reader().isWeb(pid)
-            if !web, element.settable(kAXSelectedTextAttribute) {
+            if useSelection {
                 return safe() && element.set(kAXSelectedTextAttribute, text as NSString) == .success
             }
-            // Chromium editors need real input events. Never retry a partial write.
-            guard web || element.settable(kAXValueAttribute) else { return false }
+            // Focus and editability were checked again on receipt. Never retry a partial write.
             do {
                 try Input.type(text, pid: pid, soft: false) {
                     guard safe() else { throw Refusal("The field changed.") }
