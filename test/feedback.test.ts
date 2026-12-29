@@ -120,7 +120,7 @@ test("spoken feedback waits for his exact words, and moving it to Riff's thread 
 
 test("his own voice sends at once; anyone else's, or words that turn out not to be feedback, never stay sent", async () => {
 	const said = "Feedback, the hands stick.", run = async (voice: number, second: object, { wait = 60, slow = 0 } = {}) => {
-		const a = setup({ rounds: ["No."] }); ears.on = true; ears.text = said;
+		const a = setup({ rounds: [[{ type: "function_call", call_id: "j", name: "job", arguments: JSON.stringify({ thread: "feedback" }) }], "No."] }); ears.on = true; ears.text = said;
 		a.brain.turns.push({ at: Date.now(), his: true, audio: new Int16Array(32_000).fill(7), items: [], heard: "hello" } as any);
 		const heard = Promise.withResolvers<any>(); (a.brain as any).hear = () => heard.promise; a.slow = slow;
 		for (let i = 0; i < 110; i++) a.mac.receive(new Uint8Array(new Int16Array(320).fill(i < 70 ? voice : 0).buffer));
@@ -132,7 +132,8 @@ test("his own voice sends at once; anyone else's, or words that turn out not to 
 	const during = await run(8, { words: "Feedback, the hands jump." }, { wait: 0, slow: 900 }); expect(during.first).toBe(0);
 	await until(() => during.a.sent.length === 2); expect(during.a.sent[1].text).toContain("the hands jump"); during.a.mac.close();
 	for (const second of [{ words: "Feed bags are on sale." }, { voice: "else" }, { voice: "unknown", to: "other" }]) { const r = await run(8, second); expect([second, r.first, r.a.sent.length, r.state]).toEqual([second, 1, 1, "back"]); expect(r.a.captions().some(c => /wasn’t feedback|didn’t sound/.test(c))).toBe(true); }
-	for (const second of [{ voice: "else", to: "riff" }, { voice: "unknown", to: "other" }, { voice: "unknown", to: "unsure" }]) { const r = await run(9, second); expect([second, r.a.sent.length]).toEqual([second, 0]); }
+	expect((await run(9, {})).a.sent).toHaveLength(1); // hoarse, but the better listen knows him
+	for (const second of [{ voice: "else", to: "riff" }, { voice: "unknown", to: "other" }, { voice: "unknown", to: "unsure" }, { voice: "unknown", to: "riff" }]) { const r = await run(9, second); expect([second, r.a.sent.length]).toEqual([second, 0]); }
 }, 30_000);
 
 test("when he switched threads while saying which one feedback goes to, he picks", async () => {

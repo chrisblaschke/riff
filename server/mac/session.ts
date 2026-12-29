@@ -1598,6 +1598,8 @@ export class MacSession {
 					};
 					// His word for it, or the model's when he put it another way. Moving the last one there is the worker's job.
 					const f = direct === true ? fed(words) ?? (still(words) ? begun : undefined) : fed(words, meant(words) || redirect === true ? undefined : route.thread);
+					// It's fixed and shipped with nobody asking him again, so a voice unlike his needs the better listen to say it was him. That goes for the model too.
+					if (f && !input.typed && heardAs.voice !== "his" && !((await alike?.catch(() => 0) ?? 0) >= HIS)) { this.#caption("That didn’t sound like you, so nothing was sent.", "riff"); return cancelResult(`Not sent: that didn't sound like ${OWNER}.`); }
 					// Without the model, it has to be plain that it's feedback and that he was talking to Riff.
 					if (direct === true && (!f || !input.typed && !quick() && heardAs.to !== "riff")) return { failed: true, out: `Not sent. What was heard: "${words}". If he's giving feedback, call job with thread 'feedback' or '<app> feedback'. If not, do what he asked, or ignore it if he wasn't talking to you.` };
 					if (f?.kind === "status") return { failed: true, out: "Not sent: he's asking how his feedback is going. Use job_status." };
