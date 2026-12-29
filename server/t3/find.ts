@@ -1,6 +1,6 @@
 // His threads, and a teammate's when he names one: by title, project, group, how it began and what was said in it.
 // Names come from a recognizer and titles are full of nicknames, so near spellings count, and what's close is listed rather than guessed at.
-import { isOwner, OWNER, PERSON } from "../owner.ts";
+import { isHis, isOwner, OWNER, PERSON } from "../owner.ts";
 import { remembers } from "../memory.ts";
 import { allThreads, lookAway, machines, scan, teammate, teammates, threadKey, threadOf, whoIs, type Row } from "../mac/places.ts";
 import { unless } from "./mcp.ts";
@@ -19,7 +19,7 @@ const time = (s?: string) => Date.parse(s ?? "") || undefined;
 /** Without an owner it isn't his to write in. */
 const fromApp = (t: AppThread, who?: Row["person"]): Row => {
 	const person = t.owner?.personId || t.owner?.displayName ? { id: t.owner.personId ?? t.owner.displayName!, name: t.owner.displayName ?? t.owner.personId! } : who;
-	return { env: t.environmentId, host: t.host ?? "", id: t.threadId, title: t.title, project: t.project ?? "", settled: t.settled, archived: t.archived, status: t.status, created: time(t.createdAt), at: time(t.updatedAt) ?? 0, person, by: person ? isOwner(person.id) ? undefined : person.name : "someone else", app: true };
+	return { env: t.environmentId, host: t.host ?? "", id: t.threadId, title: t.title, project: t.project ?? "", settled: t.settled, archived: t.archived, status: t.status, created: time(t.createdAt), at: time(t.updatedAt) ?? 0, person, by: person ? isOwner(person.id) || !who && isHis({ startedBy: { personId: person.id } }) ? undefined : person.name : "someone else", app: true };
 };
 
 async function byTitle(call: Call, query: string, signal: AbortSignal) {
@@ -76,7 +76,7 @@ export async function findThreads(call: Call, app: Partial<Pick<T3App, "threads"
 	const by: Record<Order, (a: Row, b: Row) => number> = { created: (a, b) => (b.created ?? 0) - (a.created ?? 0), active: (a, b) => b.at - a.at, best: (a, b) => of(b) - of(a) || +!!a.settled - +!!b.settled || b.at - a.at };
 	const list = (r: Row): Listed => ({ thread: threadOf(r), title: r.title, ...r.project && { project: r.project }, owner: r.by && !r.person ? "unknown" : r.by ?? (away ? r.person?.name ?? who : OWNER), created: when(r.created), active: when(r.at), status: r.settled ? "settled" : r.status, ...quote.get(threadKey(r.env, r.id)) && { said: quote.get(threadKey(r.env, r.id)) } });
 	if (!query.trim()) { const sorted = rows.sort(by[order]); return { sure: extra?.length || !away ? sorted[0] && list(sorted[0]) : undefined, matches: sorted.slice(0, 8).map(list), newest: [], notes }; }
-	const top = Math.max(0, ...rows.map(of)), good = rows.filter(r => of(r) >= Math.max(.4, top - .3)).sort(by.best).slice(0, 12).sort(by[order]), strong = good.filter(r => of(r) >= Math.max(.75, top - .12));
+	const top = Math.max(0, ...rows.map(of)), good = rows.filter(r => of(r) >= Math.max(.4, top - .3)).sort((a, b) => of(b) - of(a) || by[order](a, b)).slice(0, 12).sort(by[order]), strong = good.filter(r => of(r) >= Math.max(.75, top - .12));
 	const one = order === "best" && strong.length > 1 ? undefined : strong[0];
 	return { sure: one && list(one), matches: good.slice(0, 8).map(list), newest: away ? rows.filter(r => !good.includes(r)).sort(by.created).slice(0, 6).map(list) : [], notes };
 }

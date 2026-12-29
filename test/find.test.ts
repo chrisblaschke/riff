@@ -1,6 +1,6 @@
 // Finding past work: a teammate's thread he describes by ear, and facts that are only in a tool's output or a helper's thread.
 import { expect, test } from "bun:test";
-import { goTo, load, type Row } from "../server/mac/places.ts";
+import { discussion, goTo, load, type Row } from "../server/mac/places.ts";
 import { Worker } from "../server/mac/worker.ts";
 import { T3App } from "../server/t3/app.ts";
 import { findThreads } from "../server/t3/find.ts";
@@ -22,6 +22,12 @@ test("a teammate's thread is found by a near name and a misspelled title, and th
 	expect(got.notes.join()).toContain("T3's own sidebar or Search");
 	expect((await findThreads(none, {}, { query: "dodo submarine", who: "Rick", sort: "active" }, signal)).sure?.thread.threadId).toBe("old");
 	expect((await findThreads(none, {}, { query: "submarine" }, signal)).matches.map(m => m.title)).toEqual(["Dodo submarine game notes"]); // nobody named, so only his
+});
+test("the newest is found among many that match equally well, and a teammate's isn't looked for among his own", async () => {
+	await load({ rows: Array.from({ length: 15 }, (_, i) => row("k" + i, "Kiln notes", "Pottery", i + 1, i ? 0 : 9, i ? {} : { settled: true })), pages: [], apps: [], now });
+	expect((await findThreads(none, {}, { query: "kiln notes", sort: "created" }, signal)).sure?.thread.threadId).toBe("k0");
+	await load({ rows, pages: [], apps: [], now });
+	expect(discussion("Open the thread from Rick about submarines")).toBeUndefined(); expect(discussion("Open the thread about submarines")).toBeTruthy();
 });
 test("one only his T3 window can reach is found there, whatever it's called, and an older T3 still says what's in front", async () => {
 	await load({ rows, pages: [], apps: [], now }); const asked: any[] = [], opened: any[] = [];

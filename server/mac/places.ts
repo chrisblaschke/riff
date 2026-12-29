@@ -522,7 +522,7 @@ const byDiscussion = (a: Asked) => a.kind === "thread" && a.told || !a.kind && /
 export function discussion(words?: string) {
 	if (!words || !/\b(?:thread|conversation|t3|agent|discussed|asked|decided|talked)\b/i.test(words)) return;
 	const a = parse(words);
-	if (a && !a.recent && byDiscussion(a)) return a.words;
+	if (a && !a.recent && byDiscussion(a) && !teammatesOne(words)) return a.words; // this only finds his own
 }
 export function threadPlace(t: Thread): Place {
 	const env = /\/(?:v2|threads)\/([^/]+)\//.exec(t.link ?? "")?.[1];

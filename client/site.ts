@@ -171,7 +171,7 @@ export function attach(tell: (m: object) => void, onReady: () => void) {
 			}
 			if (op.t === "attr") return /^(on|data-r)/i.test(op.name) || (/^(href|src)$/i.test(op.name) && /^\s*javascript:/i.test(op.value ?? "")) ? { t: "loose" } : { t: "attr", el, name: op.name, orig: el.getAttribute(op.name), want: op.value };
 			const made: Element[] = [];
-			if (op.t === "insert" || op.t === "replace") for (const c of new DOMParser().parseFromString(op.html, "text/html").body.children) { c.querySelectorAll("script").forEach(s => s.remove()); made.push(document.importNode(c, true)); }
+			if (op.t === "insert" || op.t === "replace") for (const c of [...new DOMParser().parseFromString(op.html, "text/html").body.children]) { harmless(c); if (c.parentNode) made.push(document.importNode(c, true)); }
 			const ref = op.t === "move" || op.t === "copy" ? byId(op.ref) : undefined;
 			if (op.t === "copy" && !ref) return { t: "loose" };
 			if (op.t === "move" || op.t === "copy") { const c = el.cloneNode(true) as Element; for (const x of [c, ...c.querySelectorAll("[data-r]")]) { x.removeAttribute("data-r"); x.removeAttribute("id"); } made.push(c); }
@@ -352,7 +352,15 @@ export function attach(tell: (m: object) => void, onReady: () => void) {
 		return s ? { file: s.getAttribute("data-vite-dev-id")!.replace(/\?.*/, "") } : undefined;
 	}
 	const fresh = (n: Node) => { const c = document.importNode(n, true); if (n.nodeType === 1) adopt(n as Element, c as Element); return c; };
-	const links = () => [...document.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]')].filter(l => new URL(l.href).origin === location.origin && !l.dataset.riffOld);
+	/** New markup may have been steered by the page's own text, and this is the real site, so nothing in it may run. */
+	function harmless(root: Element) {
+		for (const e of [root, ...root.querySelectorAll("*")]) {
+			if (/^(?:script|base|meta|object|embed)$/i.test(e.localName)) { e.remove(); continue; }
+			for (const { name, value } of [...e.attributes]) if (/^(?:on|srcdoc$)/i.test(name) || /^[\s\0-\x1f]*(?:javascript|data:text\/html)/i.test(value.replace(/[\t\n\r]/g, "")) && /(?:href|src|action|data|to|from|values)$/i.test(name)) e.removeAttribute(name);
+			if (e.localName === "template") for (const c of [...(e as HTMLTemplateElement).content.children]) harmless(c);
+		}
+	}
+	const links = () => [...document.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]')].filter(l => URL.parse(l.href)?.origin === location.origin && !l.dataset.riffOld);
 	const cssText = async () => new Map(await Promise.all(links().map(async l => [l.href.replace(/[?&]riff=\d+/, ""), await (await fetch(l.href, { cache: "no-store" })).text()] as const)));
 	let morphing: Promise<void> | undefined, again = false;
 	function morph(): Promise<void> { if (morphing) { again = true; return morphing; } return morphing = (async () => { try { do { again = false; await update(); } while (again); } catch (e) { console.warn("Riff:", e); } finally { morphing = undefined; } })(); }
