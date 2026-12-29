@@ -383,7 +383,8 @@ final class Overlay: @unchecked Sendable {
         row.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([row.leadingAnchor.constraint(equalTo: back.leadingAnchor), row.trailingAnchor.constraint(equalTo: back.trailingAnchor),
                                      row.topAnchor.constraint(equalTo: back.topAnchor), row.bottomAnchor.constraint(equalTo: back.bottomAnchor)])
-        let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        let panel = Floating(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.allowed = { Approvals.physical($0) }          // so no program can slide Allow under his click
         panel.level = .statusBar
         panel.isOpaque = false
         panel.backgroundColor = .clear

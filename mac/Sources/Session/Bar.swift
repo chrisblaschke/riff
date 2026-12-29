@@ -20,6 +20,47 @@ import SwiftUI
     @Published var chat = false
 }
 
+/// A panel he can drag by anything but a text box, a scroller or a resizing edge. `isMovableByWindowBackground` can't do it: the window
+/// server only drags the areas AppKit reports to it, and for a SwiftUI view that's none.
+class Floating: NSPanel {
+    /// It followed his pointer, and whether he let go.
+    var dragged: (_ done: Bool) -> Void = { _ in }
+    /// Whether this press may move it.
+    var allowed: (NSEvent) -> Bool = { _ in true }
+    private(set) var dragging = false
+    private var press: (at: NSPoint, origin: NSPoint)?
+    static var pointer: () -> NSPoint = { NSEvent.mouseLocation }
+
+    override func sendEvent(_ event: NSEvent) {
+        switch event.type {
+        case .leftMouseDown:
+            letGo()
+            if contentView?.hitTest(event.locationInWindow)?.mouseDownCanMoveWindow == true, allowed(event) { press = (convertPoint(toScreen: event.locationInWindow), frame.origin) }
+        case .leftMouseDragged:
+            guard let press else { break }
+            let to = Self.pointer(), x = to.x - press.at.x, y = to.y - press.at.y
+            if !dragging {
+                guard hypot(x, y) > 5 else { break }        // still a click
+                dragging = true
+                // A button under it sees him let go far away, so it isn't pressed.
+                if let up = NSEvent.mouseEvent(with: .leftMouseUp, location: NSPoint(x: -9999, y: -9999), modifierFlags: [], timestamp: event.timestamp, windowNumber: windowNumber, context: nil, eventNumber: event.eventNumber, clickCount: 1, pressure: 0) { super.sendEvent(up) }
+            }
+            setFrameOrigin(NSPoint(x: (press.origin.x + x).rounded(), y: (press.origin.y + y).rounded()))
+            return dragged(false)
+        case .leftMouseUp:
+            if dragging { return letGo() }
+            press = nil
+        default: break
+        }
+        super.sendEvent(event)
+    }
+    private func letGo() {
+        press = nil
+        if dragging { dragging = false; dragged(true) }
+    }
+    override func orderOut(_ sender: Any?) { letGo(); super.orderOut(sender) }
+}
+
 /// A small control at the top center, over every app. It never takes the front, and it isn't in the pictures.
 @MainActor final class Bar {
     let state = BarState()
@@ -30,7 +71,7 @@ import SwiftUI
     var pick: (String?) -> Void = { _ in }
     var typed: (String) -> Void = { _ in }, chose: (Int, Int) -> Void = { _, _ in }
 
-    private final class Panel: NSPanel { override var canBecomeKey: Bool { true } }   // for the text box; the app in front stays in front
+    private final class Panel: Floating { override var canBecomeKey: Bool { true } }   // for the text box; the app in front stays in front
     private lazy var panel: Panel = {
         let panel = Panel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.level = .statusBar
@@ -41,7 +82,6 @@ import SwiftUI
         panel.isReleasedWhenClosed = false
         panel.canHide = false                       // "Hide Others" in another app would take it away
         panel.becomesKeyOnlyIfNeeded = true
-        panel.isMovableByWindowBackground = true
         panel.animationBehavior = .none
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         let host = NSHostingController(rootView: BarView(state: state, bar: self))
@@ -54,7 +94,7 @@ import SwiftUI
     struct Pin: Codable, Equatable { let screen: String, x: CGFloat, y: CGFloat }     // x and y: the top middle, as parts of the visible area
     private(set) var pin = UserDefaults.standard.data(forKey: "bar").flatMap { try? JSONDecoder().decode(Pin.self, from: $0) }
     private(set) var display = CGDirectDisplayID(0)
-    private var away = 0.0, placed = NSRect.zero, screens = [CGRect]()
+    private var away = 0.0, placed = NSRect.zero
 
     /// Build it at launch, so the shortcut only has to show it.
     func prepare() {
@@ -67,9 +107,7 @@ import SwiftUI
         for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification] {
             NotificationCenter.default.addObserver(forName: name, object: panel, queue: nil) { [weak self] _ in MainActor.assumeIsolated { self?.note() } }
         }
-        NotificationCenter.default.addObserver(forName: NSWindow.didMoveNotification, object: panel, queue: nil) { [weak self] _ in
-            MainActor.assumeIsolated { self?.dragged() }
-        }
+        panel.dragged = { [weak self] in self?.dragged($0) }
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { if let self, self.visible { self.arrange() } }
         }
@@ -98,17 +136,12 @@ import SwiftUI
         @objc func run() { action() }
     }
 
-    private var placing = false
     private func place() {
         var frame = NSRect(origin: NSPoint(x: (top.x - panel.frame.width / 2).rounded(), y: top.y - panel.frame.height), size: panel.frame.size)
-        if NSEvent.pressedMouseButtons == 0, let area = Self.screen(display)?.visibleFrame { frame = Self.inside(frame, area) }
+        if NSEvent.pressedMouseButtons == 0, !panel.dragging, let area = Self.screen(display)?.visibleFrame { frame = Self.inside(frame, area) }
         let news = placed != frame
         placed = frame
-        if frame.origin != panel.frame.origin {
-            placing = true
-            panel.setFrameOrigin(frame.origin)
-            placing = false
-        }
+        if frame.origin != panel.frame.origin { panel.setFrameOrigin(frame.origin) }
         if news { moved() }
     }
     static func inside(_ frame: NSRect, _ area: NSRect) -> NSRect {
@@ -118,39 +151,29 @@ import SwiftUI
     private static func screen(_ id: CGDirectDisplayID) -> NSScreen? { NSScreen.screens.first { Self.id($0) == id } }
     /// Stays the same when he unplugs a display and plugs it back in, unlike its number.
     private static func name(_ id: CGDirectDisplayID) -> String { CGDisplayCreateUUIDFromDisplayID(id).map { CFUUIDCreateString(nil, $0.takeRetainedValue()) as String } ?? "\(id)" }
-    private static var pointed: NSScreen? { let pointer = NSEvent.mouseLocation; return NSScreen.screens.first { NSMouseInRect(pointer, $0.frame, false) } ?? NSScreen.main }
+    private static var pointed: NSScreen? { let pointer = Floating.pointer(); return NSScreen.screens.first { NSMouseInRect(pointer, $0.frame, false) } ?? NSScreen.main }
 
     /// Puts it where he wants it, or on the screen with his pointer if that place isn't there now.
     private func arrange() {
         let pinned = pin.flatMap { pin in NSScreen.screens.first { Self.name(Self.id($0)) == pin.screen } }
-        guard let screen = pinned ?? Self.pointed else { return }
+        guard !panel.dragging, let screen = pinned ?? Self.pointed else { return }
         let area = screen.visibleFrame
-        (display, screens) = (Self.id(screen), Self.layout())
+        display = Self.id(screen)
         top = pinned != nil ? NSPoint(x: area.minX + pin!.x * area.width, y: area.maxY - pin!.y * area.height) : NSPoint(x: area.midX, y: area.maxY - 6)
         place()
     }
     private func keep(_ new: Pin?) { pin = new; UserDefaults.standard.set(new.flatMap { try? JSONEncoder().encode($0) }, forKey: "bar") }
-    /// Only a drag counts as his choice. macOS moves windows too when a display goes away, and new text changes the size.
-    private func dragged() {
-        // The news of a drag can come just after he lets go.
-        let his = NSEvent.pressedMouseButtons & 1 == 1 || CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .leftMouseUp) < 1
-        guard !placing, his, visible, panel.frame.size == placed.size, Self.layout() == screens, let screen = Self.pointed else { return }
-        guard abs(panel.frame.minX - placed.minX) > 1 || abs(panel.frame.minY - placed.minY) > 1 else { return }
-        let area = screen.visibleFrame, frame = panel.frame
-        (display, top, placed) = (Self.id(screen), NSPoint(x: frame.midX, y: frame.maxY), frame)
-        keep(Pin(screen: Self.name(display), x: (top.x - area.minX) / area.width, y: (area.maxY - top.y) / area.height))
-        moved()
-    }
-    /// Every display's place right now, straight from the system.
-    private static func layout() -> [CGRect] {
-        var ids = [CGDirectDisplayID](repeating: 0, count: 16), count: UInt32 = 0
-        CGGetActiveDisplayList(16, &ids, &count)
-        return ids.prefix(Int(count)).map(CGDisplayBounds)
+    /// It goes where he drags it, and stays where he lets go, all of it on that screen.
+    private func dragged(_ done: Bool) {
+        guard let screen = Self.pointed else { return }
+        let area = screen.visibleFrame, frame = done ? Self.inside(panel.frame, area) : panel.frame
+        (display, top) = (Self.id(screen), NSPoint(x: frame.midX, y: frame.maxY))
+        if done { keep(Pin(screen: Self.name(display), x: (top.x - area.minX) / area.width, y: (area.maxY - top.y) / area.height)) }
+        place()
     }
     /// Five times a second during a session. Keeps all of it on a screen, and on the one with his pointer unless he chose a place.
     func settle() {
-        guard NSEvent.pressedMouseButtons == 0 else { return }
-        dragged()
+        guard NSEvent.pressedMouseButtons == 0, !panel.dragging else { return }
         if !panel.isVisible { panel.orderFrontRegardless() }
         let pinned = pin.map { $0.screen == Self.name(display) } ?? false
         // Not while it works, when the pointer may be Riff's, nor while he types here.

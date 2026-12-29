@@ -16,7 +16,7 @@ import SwiftUI
     var send: ([String: Any]) -> Void = { _ in }, typed: (String) -> Void = { _ in }
     static let shortcut = "ctrl+alt+h"
 
-    private final class Panel: NSPanel {
+    private final class Panel: Floating {
         override var canBecomeKey: Bool { true }            // to type and to copy; the app in front stays in front
         override func cancelOperation(_ sender: Any?) { close() }
         /// Riff has no Edit menu to give these their meaning.
@@ -29,7 +29,7 @@ import SwiftUI
             return super.performKeyEquivalent(with: event)
         }
     }
-    private lazy var panel: NSPanel = {
+    private lazy var panel: Panel = {
         let panel = Panel(contentRect: NSRect(x: 0, y: 0, width: 480, height: 560), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.level = .floating                     // over his apps, under the bar and its questions
         panel.isOpaque = false
@@ -39,7 +39,6 @@ import SwiftUI
         panel.isReleasedWhenClosed = false
         panel.canHide = false
         panel.becomesKeyOnlyIfNeeded = true
-        panel.isMovableByWindowBackground = true
         panel.animationBehavior = .none
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         let host = NSHostingView(rootView: ChatView(state: state, bar: bar.state, chat: self))
@@ -63,10 +62,7 @@ import SwiftUI
     func prepare() {
         panel.contentView?.layoutSubtreeIfNeeded()
         Aside.add(panel)
-        NotificationCenter.default.addObserver(forName: NSWindow.didMoveNotification, object: panel, queue: nil) { [weak self] _ in
-            // Only a drag is his choice. macOS moves windows too, when a display goes away.
-            MainActor.assumeIsolated { if let self, !self.placing, NSEvent.pressedMouseButtons & 1 == 1 { self.keep() } }
-        }
+        panel.dragged = { [weak self] _ in self?.keep() }
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { if let self, self.visible { self.place() } }
         }
@@ -125,7 +121,7 @@ import SwiftUI
 
     // MARK: where it is
 
-    private var placing = false, kept = UserDefaults.standard.string(forKey: "chat").map(NSRectFromString)
+    private var kept = UserDefaults.standard.string(forKey: "chat").map(NSRectFromString)
     private var pinned: Bool { kept.map(Self.reachable) ?? false }
     /// Enough of its top is on a screen to drag it.
     private static func reachable(_ frame: NSRect) -> Bool {
@@ -134,8 +130,6 @@ import SwiftUI
     private func keep() { kept = panel.frame; UserDefaults.standard.set(NSStringFromRect(panel.frame), forKey: "chat") }
     /// Where he left it, or right under the bar.
     private func place() {
-        placing = true
-        defer { placing = false }
         if let kept, pinned { return panel.setFrame(kept, display: true) }
         let from = bar.spot, area = (NSScreen.screens.first { $0.frame.intersects(from) } ?? NSScreen.main)?.visibleFrame ?? .zero
         let size = NSSize(width: min(480, area.width), height: min(560, area.height - 80)), under = from.minY - 6
@@ -191,7 +185,10 @@ private final class Edges: NSView {
 enum Aside {
     @MainActor private static var panels = [NSPanel]()
     private static let ids = Locked<Set<CGWindowID>>([]), last = Locked(0.0)
-    @MainActor static func add(_ panel: NSPanel) { panels.append(panel); ids.change { $0.insert(CGWindowID(panel.windowNumber)) } }
+    @MainActor static func add(_ panel: NSPanel) {
+        panels.append(panel); ids.change { $0.insert(CGWindowID(panel.windowNumber)) }
+        panel.ignoresMouseEvents = false            // unless it's set, macOS lets his clicks through where a panel is see-through
+    }
     static func isOne(_ id: CGWindowID) -> Bool { ids.value.contains(id) }
     /// Called before each event Riff sends through the real pointer. They're his to click again half a second after the last.
     static func step(from point: CGPoint) {
