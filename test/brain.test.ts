@@ -560,6 +560,15 @@ test("notes go on the page as they're written, and are read before the next step
 	expect(sent.at(-2)).toEqual({ message: "clear", read: true, quick: true });
 	a.mac.close();
 });
+test("notes start over once Riff has changed the page itself, and a call that writes none fails", async () => {
+	const note = (on: string) => call("draw", { quick: true, notes: [{ on, text: "Goes on" }] });
+	const a = app([[note("k1"), note("k2"), call("undo_page", {})], [note("k1")], [note("here"), call("mac", { steps: [{ act: "click", on: "k2" }] })], "Done."]);
+	a.typed("Show me this app");
+	await until(() => a.messages.some(m => m.caption === "Done." || m.text === "Done." || JSON.stringify(m).includes('"Done."')));
+	const sent = a.messages.map(m => m.call).filter(c => /^(?:note|clear|do)$/.test(c?.message));
+	expect(sent.map(c => c.message + (c.fresh ? " fresh" : c.read ? " read" : "")).filter(x => x !== "clear")).toEqual(["note fresh", "note", "clear read", "note fresh"]);
+	a.mac.close();
+});
 test("a PR review can switch to Astra in place without launching a worker", async () => {
 	const models: (string | undefined)[] = [], calls: string[] = [];
 	const b = new Brain(async ({ model, items, tools }) => {

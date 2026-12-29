@@ -17,7 +17,7 @@ export type Turn = { id?: string; audio?: Int16Array; typed?: string; /** He pic
 	/** What a T3 thread came back with, in full, for the chat. `items` has what Riff goes by. */ news?: { kind: string; text: string; full?: string; link?: string; options?: string[] };
 	/** Only for him to read back (chat.ts): something the bar showed, or where he started afresh. Never remembered. */ note?: string; link?: string; fresh?: true };
 /** `more` is new state to look at, such as the screen after a click. It's never kept in the conversation. */
-export type Done = { out: string; more?: Part[]; failed?: boolean; /** He stopped or refused it. Nothing more happens in this request. */ stop?: boolean };
+export type Done = { out: string; more?: Part[]; failed?: boolean; /** This piece wrote nothing. The call fails if that goes for all of it. */ none?: boolean; /** He stopped or refused it. Nothing more happens in this request. */ stop?: boolean };
 /** `part` is a piece of one Mac call that's still being written: "more" follows, or this is its "end", which may have no steps left. */
 export type Tools = Record<string, (args: Args, signal: AbortSignal, part?: "more" | "end") => Promise<Done>>;
 export type Outcome = { failed?: boolean; waiting?: boolean; ignored?: boolean; say?: string; ask?: { question: string; options: string[] } };
@@ -449,7 +449,7 @@ export class Brain {
 						return await tools[a.c.name](args, signal, part);
 					} catch (e) { return { out: signal.aborted ? "He interrupted this. It may be partly done." : "Failed: " + (e as Error).message.slice(0, 400), failed: true }; }
 				};
-				const p = go().then(d => { if (d.failed || d.stop) halted = true; return d; }); a.outs.push(p); return p;
+				const before = [...a.outs], p = go().then(async d => { if (d.none && part !== "more" && (await Promise.all(before)).every(x => x.none)) d.failed = true; if (d.failed || d.stop) halted = true; return d; }); a.outs.push(p); return p;
 			};
 			try {
 				for await (const { c, n, steps } of answer.pieces(signal)) {

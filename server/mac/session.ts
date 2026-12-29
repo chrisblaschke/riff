@@ -1416,7 +1416,13 @@ export class MacSession {
 			const mayAct = async () => { if (finding && !first) await (chosen && which?.send ? finding : Promise.race([finding, Bun.sleep(80)])); if (!claim("brain")) throw new DOMException("already going there", "AbortError"); };
 			// The app he's working in, step by step, as one call can arrive in pieces.
 			let noted: { quick: boolean } | undefined; // notes this request has written, and not taken down
-			let touring = false, wrote = 0; // more notes would go on from the last ones, and how many this call has written
+			let touring = false; // more notes would go on from the last ones
+			/** What's drawn comes down before Riff changes the screen itself, once he has read any notes. Notes after that start over. */
+			const putAway = async (abort: AbortSignal) => {
+				if (noted) await control.finishNotes(noted.quick, abort);
+				else if (this.#marked) control.clearDrawings();
+				noted = undefined; this.#marked = touring = false;
+			};
 			let app = "", play: { mic: Mic; after: number } | undefined, listened = false;
 			const tools: Tools = {
 				...(music && { playback: async (_, abort) => {
@@ -1474,9 +1480,7 @@ export class MacSession {
 					this.#control.heard = Promise.race([hearing, Bun.sleep(4000)]);
 					this.#log = [];
 					const before = shown;
-					if (noted) { await control.finishNotes(noted.quick, abort); noted = undefined; }
-					else if (this.#marked) control.clearDrawings();
-					this.#marked = touring = false;
+					await putAway(abort);
 					const result = await control.run(steps, abort, false, shown, input.points).catch(() => "lost" as const), log = JSON.stringify(this.#log).slice(0, 2500);
 					abort.throwIfAborted();
 					if (result === "done") for (const s of steps) if (!navigation.has(s.act) || s.act === "open") brain.lately("did", [s.act, label(s.on, before) ?? s.what ?? (s.path as string[] | undefined)?.join(" > ") ?? s.keys, "in", s.app ?? shown?.front?.window?.app].filter(Boolean).join(" "));
@@ -1509,19 +1513,19 @@ export class MacSession {
 				draw: async ({ shapes, explain, visual, notes, quick }, abort, part) => {
 					const no = await spoken("seen", "draw"); if (no) return no;
 					if (Array.isArray(notes)) {
-						if (part === "end" && !notes.length) { const n = wrote; wrote = 0; return n ? { out: "" } : { failed: true, out: "None of them were written." }; }
+						if (noted && quick === true) noted.quick = true;
+						if (!notes.length && part) return { out: "", none: true };
 						const good = notes.filter(n => typeof n?.on === "string" && /^k\d+$/.test(n.on) && typeof n.text === "string" && n.text.trim());
-						if (!good.length) { const n = wrote; if (part !== "more") wrote = 0; return { failed: part !== "more" && !n, out: 'Not written. Each note is {"on":"k12","text":"what it does"}, with a real control id.' }; }
+						if (!good.length) return { none: true, out: 'Not written. Each note is {"on":"k12","text":"what it does"}, with a real control id.' };
 						const r = await control.note(good.map(n => ({ shape: "text", on: n.on, text: n.text.trim().slice(0, 120), ...n.color && { color: String(n.color) } })), quick === true, !touring, abort);
 						touring = true;
 						if (r.error === "Stopped.") return cancelResult("He stopped it. Don't go on unless he asks again.");
-						const off = /in front|page moved/.test(r.error ?? ""), n = wrote += r.drawn;
-						if (part !== "more" || off) wrote = 0;
+						const off = /in front|page moved/.test(r.error ?? "");
 						if (/page moved/.test(r.error ?? "")) { noted = undefined; touring = false; }
 						else if (r.drawn) noted = { quick: quick === true };
 						this.#marked ||= r.drawn > 0;
 						// One that couldn't be placed is no reason to stop writing the rest. Another window in front, or him scrolling away, is.
-						return { out: r.error ? `Wrote ${r.drawn} of ${notes.length}. ${r.error}${/page moved/.test(r.error) ? " If he scrolled away, leave it where he put it." : ""}` : part ? "" : "Written.", failed: off || part !== "more" && !n };
+						return { out: r.error ? `Wrote ${r.drawn} of ${notes.length}. ${r.error}${/page moved/.test(r.error) ? " If he scrolled away, leave it where he put it." : ""}` : part ? "" : "Written.", failed: off, none: !r.drawn };
 					}
 					if (!Array.isArray(shapes) || !shapes.length || shapes.some(m => !m || typeof m.shape !== "string")) return { failed: true, out: "Give a shape and its target." };
 					const caption = typeof explain === "string" ? explain.trim().slice(0, 160) : "";
@@ -1545,9 +1549,7 @@ export class MacSession {
 						}
 					}
 					if (caption && !guide && shapes[0].on) shapes = [...shapes, { shape: "text", on: shapes[0].on, text: caption }];
-					if (noted) { await control.finishNotes(noted.quick, abort); noted = undefined; }
-					else if (this.#marked) control.clearDrawings();
-					this.#marked = touring = false;
+					await putAway(abort);
 					const why = await control.draw(shapes, abort);
 					if (why) return { failed: true, out: "Not drawn: " + why };
 					this.#marked = true;
@@ -1792,7 +1794,7 @@ export class MacSession {
 				const exact = begun ? opener : now.typed ?? (confirmed ? now.heard : undefined), first = whole(exact);
 				answer = ask(first ? [first] : past(exact));
 			}
-			const r = await brain.run(now, answer, tools, gate, AbortSignal.any([signal, off.signal]), { phase: turn.times.mark as (name: string) => void, settled: async (name, args) => { await settled(name, args); if (name !== "look" && !lookup(name, args)) await mayAct(); }, sure: async dropped => {
+			const r = await brain.run(now, answer, tools, gate, AbortSignal.any([signal, off.signal]), { phase: turn.times.mark as (name: string) => void, settled: async (name, args) => { await settled(name, args); if (touring && (/^(?:page|undo_page|open_page)$/.test(name) || /^(?:threads|history)$/.test(name) && args.open === true)) await putAway(signal); if (name !== "look" && !lookup(name, args)) await mayAct(); }, sure: async dropped => {
 				if (tookBack.test(now.heard ?? now.typed ?? "")) return false;
 				await Promise.race([hearing, Bun.sleep(3000)]);
 				if (tookBack.test(now.heard ?? "")) return false;
