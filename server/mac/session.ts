@@ -26,6 +26,8 @@ import { Helper } from "./helper.ts";
 import type { Tabs } from "./tabs.ts";
 import { Mic, type Take } from "./mic.ts";
 import { isStep, markRisk, plan, screenJSON, timing, type Input, type Plan, type Step, type View } from "./plan.ts";
+import { chop, save } from "./chops.ts";
+import { cued, describe, GUIDE, imitation, sampling, songTempo, sounding } from "./sound.ts";
 import { listenShort, quickStep, shortcut } from "./shortcuts.ts";
 
 
@@ -575,6 +577,7 @@ export class MacSession {
 			const turn = this.#maybe ? undefined : this.#turn, first = !written; written = true;
 			if (!turn?.voice) return;
 			if (first) this.#look(turn);
+			if (cued(h.text)) this.#mic?.sounds();
 			if (this.#mic?.speaking && !turn.acted && !turn.echo && !this.#control.waiting) this.#hearing(h.text);
 		}), () => (this.#turn?.look?.names ?? this.#names(this.#control.view)).labels);
 	}
@@ -1131,13 +1134,18 @@ export class MacSession {
 			for (let i = 0; chrome(view) && this.websites?.loading?.(view) && i < 40 && !signal.aborted; i++) await Bun.sleep(50);
 			signal.throwIfAborted();
 			this.#onset(view);
+			// "Make a sound like wah, wah, wah": the words written down can't say how it went, so Astra listens, with the timing measured.
+			const cue = h && t && !tried && !turn.question && sounding(h.text);
+			const pcm = cue && this.#mic ? this.#mic.recording(t!) : undefined, sound = pcm && imitation(pcm, h!, t!.start, cue);
+			const samples = !!sound && sampling(h!.text);
+			if (sound) console.info(`mac sound hits=${sound.to - sound.from + 1} repeats=${sound.again?.at.length ?? 0}`);
 			const start = t && this.#mic ? performance.now() - (this.#mic.ms - t.start) : undefined;
-			const ahead = h && !tried && turn.look && samePictures(turn.look, view, brain.revision) ? turn.look : undefined;
-			if (h && !tried && !ahead) turn.times.count(turn.look ? "stalePreview" : "noPreview");
+			const ahead = h && !tried && !sound && turn.look && samePictures(turn.look, view, brain.revision) ? turn.look : undefined;
+			if (h && !tried && !ahead && !sound) turn.times.count(turn.look ? "stalePreview" : "noPreview");
 			if (ahead && view) view = { ...view, pictures: ahead.view.pictures };
 			else if (turn.look) { this.#hush(turn); turn.look = undefined; }
 			const look = this.#looked(turn, view, tried);
-			const scene = ahead?.scene ?? brain.scene(this.#pictures(view?.pictures ?? []), this.#can.includes("bar"), !!(h || input.typed));
+			const scene = ahead?.scene ?? brain.scene(this.#pictures(view?.pictures ?? []), this.#can.includes("bar"), !sound && !!(h || input.typed), false, samples);
 			const { site } = look; let { tab } = look;
 			let window = view?.front?.window, shown = view, acted = false, edited = false, onset = turn.browser;
 			const pointing = tab?.pointing(start, t?.endedAt) ?? "", { question } = turn;
@@ -1154,12 +1162,13 @@ export class MacSession {
 				if (last && (about === "where" ? Date.now() - last.at < 30 * 60_000 : since < (about === "undo" || !/\b(?:it|that)\W*$/i.test(words!) ? 300_000 : 30_000))) return { name: "sent", args: { what: about } };
 				const query = thread ? undefined : discussion(words); return thread ? { name: "job", args: { thread } } : query ? { name: "history", args: { query, open: true } } : undefined;
 			};
-			const direct = this.worker && !tried && whole(words);
+			const direct = this.worker && !tried && !sound && whole(words);
 			const can = words && this.list.hints(words, view);
-			const past = (words?: string) => this.worker && !tried && !question ? pastWork(words) : undefined;
+			const past = (words?: string) => this.worker && !tried && !question && !sound ? pastWork(words) : undefined;
 			const ask = (tool?: { name: string; args: object }[]) => scene.ask([...look.state, ...(can ? [text("CAN DO NOW (data): menus, commands, closed dropdowns, other windows and tabs that share words with his, best first. Not everything there is: controls has the rest.\n" + can)] : []), ...h ? this.#said(h, look.names, view, input.points, tab && pointing, t!.start, turn.echo) : [...this.#pointed(view, input.points, tab && pointing),
 				...(turn.echo ? [text(`The speakers were playing your own words as he started: "${turn.echo}". If you hear those, that's you, not him.`)] : []),
-				...(input.audio ? [text("SPELLINGS (data): " + look.names.hint), text("HE SAYS:"), audio(recording())] : [text(typing(input.typed!, input.clicked))])]], AbortSignal.any([signal, off.signal]), turn.times.mark as (name: string) => void, tool);
+				...(input.audio ? [text("SPELLINGS (data): " + look.names.hint), text("HE SAYS:"), audio(recording())] : [text(typing(input.typed!, input.clicked))])],
+				...(sound ? [text(`${GUIDE}\n\nMEASURED (data), in ms from the start of the recording:\n${describe(sound, songTempo(view?.front?.controls))}`), text("WHAT HE SAID, AS SOUND:"), audio(pcm!)] : [])], AbortSignal.any([signal, off.signal]), turn.times.mark as (name: string) => void, tool);
 			let answer = direct ? undefined : ask(past(words));
 			/** `busy` and `touched` only once it was allowed to start: what it's doing, and whether it has done anything that shows. */
 			let doing = "", busy = "", touched = false, did = false, unlike = false, aside: typeof this.#which, copy: Copy | undefined;
@@ -1343,7 +1352,7 @@ export class MacSession {
 			let first: "brain" | "place" | undefined, opening: Promise<string> | undefined, openFailed = false;
 			const claim = (who: "brain" | "place") => (first ??= who) === who;
 			const chosen = words && which && Date.now() - which.at < 60_000 ? pick(which.send && onlyWhere(words) || words, which.ties) : undefined;
-			const finding = !words || tried || question || doubt || fed(words) || !turn.acted && this.#direct(words, view) ? undefined : (chosen ? Promise.resolve({ open: chosen, ties: undefined }) : goTo(words, { recent: this.#been, sidebar: /^T3 Code/.test(view?.front?.window?.app ?? "") ? view?.front?.controls : undefined }, AbortSignal.any([signal, off.signal]))).then(async go => {
+			const finding = !words || sound || tried || question || doubt || fed(words) || !turn.acted && this.#direct(words, view) ? undefined : (chosen ? Promise.resolve({ open: chosen, ties: undefined }) : goTo(words, { recent: this.#been, sidebar: /^T3 Code/.test(view?.front?.window?.app ?? "") ? view?.front?.controls : undefined }, AbortSignal.any([signal, off.signal]))).then(async go => {
 				if (!go?.open && !go?.ties) return;
 				const sends = go.open && go.open === chosen ? which!.send : undefined;
 				await gate; await settled(sends ? "job" : "open_page", {}); const no = await refused(sends ? "strict" : "seen", "", !!sends); // the same gates as open_page, or as job
@@ -1653,6 +1662,15 @@ export class MacSession {
 					try { const { list, sheet } = await findMedia(args, abort); return { out: list, ...(sheet && { more: [text("The ones found, by id:"), { type: "input_image", image_url: sheet, detail: "high" }] }) }; }
 					catch (e) { abort.throwIfAborted(); return { failed: true, out: `Couldn't look on his Mac: ${(e as Error).message}` }; }
 				},
+				...(samples && sound && { chops: async (args: Record<string, any>, abort: AbortSignal): Promise<Done> => {
+					const no = await spoken("strict", "chops"); if (no) return no;
+					if (!sampling(now.heard ?? "")) return { failed: true, out: "He didn’t clearly ask to sample his own voice. No file saved." };
+					this.#state("working", doing = "Chopping up your voice");
+					try {
+						const c = chop(pcm!, sound, args), path = await save(c.folder, c.files, args.show === true, abort); did = true;
+						return { out: `Saved in ${path}: "${c.files[0].name}", one chop of ${c.ms} ms that lands ${c.lead} ms in, and "${c.files[1].name}", ${c.bars} bar${c.bars > 1 ? "s" : ""} at ${c.bpm} BPM. Nearest sixteenths: ${c.steps.join(", ")}.${args.show === true ? " Its folder is open in Finder." : ""}`, ...(args.show === true && { more: await Bun.sleep(500).then(() => again(abort)) }) };
+					} catch (e) { abort.throwIfAborted(); return { failed: true, out: `No chops were saved: ${(e as Error).message}` }; }
+				} }),
 				open_page: async (args, abort) => {
 					const no = await spoken("seen", "open_page"); if (no) return no;
 					if (args.page === "chat" && this.#can.includes("chat")) { did = true; this.#send({ type: "chat", show: true }); return { out: "Your chat is open on his screen." }; }

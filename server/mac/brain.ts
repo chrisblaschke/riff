@@ -50,6 +50,7 @@ const TOOLS = [
 		open: { type: "boolean", description: "Open it: the one that plainly fits, or the one whose id is in query" }, last }, []),
 	tool("history", "Search what was said and done in his T3 threads, for context, decisions or reasons. Includes the thread in front of him with its tool results and helpers. To open a discussion use open:true, never the sidebar. Query: distinctive words or a result id.", { query: s, thread: { ...s, description: "Search only this one, in full: 'here' for the thread in front, an id from threads or history, or its name. With an empty query: what it was asked and where it got to." }, open: { type: "boolean" } }, ["query"]),
 	...remembers ? [tool("memory", "Look up what's remembered about his projects: decisions, reasons, lessons, facts. Read only.", { query: { ...s, description: "The subject in one to three distinctive words, or a whole question" }, project: { ...s, description: "Only if it's about another project than the thread in front" } }, ["query"])] : [],
+	tool("chops", "Cut his own voice out of what he just said and save it on his Mac as samples: one clean chop, and a loop of it at his speed in whole bars. Put the chop in the app's sampler and play it on the steps returned, or drop the loop on a track. show opens the folder in Finder, ready to drag from: {\"act\":\"drag\",\"app\":\"Finder\",\"front\":true,\"from\":{\"find\":\"the file's name\"},\"to\":a visible spot on the track or sampler,\"what\":\"…\"}. If it won't go in, tell him where the files are.", { name: { type: "string", description: "Short, from what he said: Surprise" }, from: { type: "number", description: "Start of the piece in ms, from MEASURED. Leave from and to out for the clearest repeat" }, to: { type: "number" }, bpm: { type: "number", description: "The song's tempo, if it has one. Otherwise leave it out, for his own" }, steps: { type: "array", items: { type: "number" }, description: "Sixteenths from 0, only if he wants another pattern than he said" }, show: { type: "boolean" } }, ["name"]),
 	tool("analyze", "Switch to GPT-6.3 Astra for harder reasoning here, keeping the same tools, screen and task. Use for PR review and merge recommendations when the fast model needs help. Call alone. No T3 worker.", {}),
 	tool("job", "Hand off only when he asks for it (even a page edit), or for substantial work that would keep him waiting. Otherwise use your own tools. His exact words, context and pointer go automatically. One call; he gets a receipt and the real answer later.", {
 		thread: { ...s, description: "Where he said: 'here' for this thread (the one selected in T3), 'that' for the one just mentioned, 'main', 'new' to start one, 'side' to ask in a side chat, 'feedback' or '<app> feedback' for feedback on Riff or his other apps (each has its own thread), or the name he gave, in his words, without 'thread'. Never a name he didn't say. Omit for this site's work. 'last' for follow-ups or corrections to the last job. 'worker' for independent work, especially using his files, messages or photos." },
@@ -372,11 +373,11 @@ export class Brain {
 	}
 	/** Advertise only tools this client has, including when sending the screen ahead. */
 	tools = TOOLS;
-	#tools(bar: boolean, not = "") { return this.tools.filter(t => t.name !== not && (t.name !== "bar" || bar)); }
-	/** `ahead` sends it now, before he has said anything. */
-	scene(state: Part[], bar: boolean, fast: boolean, ahead = false): Scene {
+	#tools(bar: boolean, not = "", chops = false) { return this.tools.filter(t => t.name !== not && (t.name !== "bar" || bar) && (t.name !== "chops" || chops)); }
+	/** `ahead` sends it now, before he has said anything. `chops` when he's making a sound. */
+	scene(state: Part[], bar: boolean, fast: boolean, ahead = false, chops = false): Scene {
 		const items = [{ type: "message", role: "developer", content: [text(SYSTEM)] }, ...this.#history(fast), user([text("NOW\n"), ...state])];
-		const tools = this.#tools(bar, fast ? "" : "analyze"), model = fast ? fastest() : {}, off = new AbortController();
+		const tools = this.#tools(bar, fast ? "" : "analyze", chops), model = fast ? fastest() : {}, off = new AbortController();
 		let ready: Ready | undefined, loading = false;
 		// The first pause can use up the preload. If he goes on, send the same screen ahead again.
 		const prepare = async () => {
@@ -416,7 +417,7 @@ export class Brain {
 			let ready = not ? undefined : answer.result?.ready;
 			const best = analyzing ? ANALYSIS : fastest(round);
 			if ((analyzing || "model" in model) && model !== best) { model = best; ready = undefined; items = items.filter(x => x.type !== "reasoning"); } // only the model that wrote it can read it
-			if (round) answer = this.#ask(items, this.#tools(!!tools.bar, not).filter(t => t.name !== "analyze" || !analyzing && "model" in model), model, signal, phase && (name => phase(`round${round + 1}_${name}`)), ready);
+			if (round) answer = this.#ask(items, this.#tools(!!tools.bar, not, !!tools.chops).filter(t => t.name !== "analyze" || !analyzing && "model" in model), model, signal, phase && (name => phase(`round${round + 1}_${name}`)), ready);
 			const acts: Act[] = [];
 			let dropped: "wait" | "ignore" | undefined, halted = false;
 			const start = (c: Calling) => { const a: Act = { c, outs: [], item: { type: "function_call", call_id: c.id, name: c.name, arguments: c.args } }; acts.push(a); turn.items.push(a.item); return a; };

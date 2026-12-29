@@ -24,6 +24,8 @@ export class Mic {
 	#soft = 0; #lastSoft = -Infinity;
 	#last?: { final: boolean; upTo: number; abort: AbortController; finish: () => void };
 	#off = false; #progress = 0;
+	/** How loud the room and his voice are, and until when any sound that stands out counts as his. */
+	#room = 0; #his = 0; #sounds = 0; #upTo = 0;
 	constructor(private speech: Speech, /** He started talking, this many ms after he last stopped, or Infinity if it can't join what he said before. Whether it does. */ private onset: (gap: number) => boolean, private take: (t: Take) => void,
 		private fail: (why: "limit" | "overflow" | "stalled" | "detector") => void, private needQuiet = false,
 		public onWords?: (h: Hearing) => void, private names?: () => string[]) { if (process.env.RIFF_EARS) this.#release = listening(); }
@@ -38,6 +40,8 @@ export class Mic {
 		const to = Math.min(this.#end, this.#voice + PAUSE);
 		return to <= this.#last.upTo ? t.audio : this.#pcm.slice(t.start * 16 - this.#origin, to - this.#origin);
 	}
+	/** He has said "it goes like this", so what comes next may be a hum or a beat, which the detector doesn't take for a voice. For a few seconds, loudness decides. */
+	sounds() { if (this.#sounds > this.#fed) return; this.#sounds = this.#fed + 2500 * 16; this.#upTo = this.#fed + 15_000 * 16; }
 	close() { if (this.#off) return; this.#off = true; this.#ear?.close(); this.#release?.(); this.#last?.abort.abort(); this.#pcm.fill(0); }
 
 	push(pcm: Int16Array) {
@@ -78,7 +82,11 @@ export class Mic {
 	}
 
 	#frame(p: number, level: number) {
-		const at = this.#fed, loud = p >= (this.#speaking ? .35 : .5);
+		const at = this.#fed, made = at < this.#sounds && at < this.#upTo, clear = p >= (this.#speaking ? .35 : .5);
+		// Music in the room raises the threshold for non-speech sounds.
+		if (clear) this.#his += (level - this.#his) * .1; else if (!made) this.#room = Math.max(level, this.#room * .985);
+		const loud = clear || made && level > Math.max(this.#room * 2.5, this.#his * .2, 60);
+		if (loud && made) this.#sounds = at + 1500 * 16;
 		if (loud) {
 			this.#loud += FRAME; this.#quiet = 0;
 			if (this.#last?.final) { this.#last.abort.abort(); this.#last.final = false; }
@@ -96,7 +104,7 @@ export class Mic {
 				this.#lastSoft = at;
 			}
 			if (this.#loud >= 2 * FRAME) this.speech.hold();
-			if (this.#loud < 3 * FRAME || !this.speech.person(level)) return;
+			if (this.#loud < (made ? 1 : 3) * FRAME || !this.speech.person(level)) return;
 			this.#speaking = true;
 			if (!this.onset(at - this.#start > LIMIT - 1000 * 16 ? Infinity : (at - this.#voice) / 16)) {
 				const first = at - this.#loud;
@@ -109,7 +117,9 @@ export class Mic {
 			this.#lastSoft = -Infinity;
 		}
 		if (loud) this.#voice = at;
-		const next = guess(p, this.#quiet, at, this.#start, this.#last, undefined, LIMIT);
+		// Don’t send a new request to Astra in every gap between beats.
+		const between = made && this.#quiet < 480 * 16;
+		const next = guess(p, between ? 0 : this.#quiet, at, this.#start, this.#last, undefined, LIMIT);
 		if (next === "limit") return this.fail("limit"); // never commit a cut-off command
 		const dip = next === "dip" && !this.#last?.final;
 		if (!dip && !this.#last?.final) this.#ear?.push(this.#pcm, this.#origin, at);
@@ -128,7 +138,7 @@ export class Mic {
 			} };
 			this.take(t);
 		}
-		if (this.#quiet >= PAUSE) {
+		if (!between && this.#quiet >= PAUSE) {
 			this.#speaking = false;
 			this.#last!.finish(); this.#last = undefined;
 			this.speech.resume();
