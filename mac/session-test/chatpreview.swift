@@ -115,10 +115,33 @@ func relaunch() {}
         whole.alphaValue = 0.01; whole.ignoresMouseEvents = true
         chat.take(["type": "chat", "all": true, "turns": turns(), "more": false, "remembers": at(-90), "now": [:]]); chat.show(); rest(0.3)
         let there = whole.frame; press(whole, 200, 16); by(whole, 30, 20); send(whole, .leftMouseUp); check(whole.frame == there.offsetBy(dx: 30, dy: 20), "the chat drags by its top")
+        /// Past each corner of each screen: all of it, or its top if it's too tall, stays on the screen.
+        func corners(_ window: NSWindow, _ x: CGFloat, _ y: CGFloat, _ name: String) {
+            for (n, screen) in NSScreen.screens.enumerated() {
+                let f = screen.frame, area = screen.visibleFrame
+                for to in [NSPoint(x: f.minX + 1, y: f.minY + 1), NSPoint(x: f.maxX - 1, y: f.minY + 1), NSPoint(x: f.minX + 1, y: f.maxY - 1), NSPoint(x: f.maxX - 1, y: f.maxY - 1)] {
+                    press(window, x, y); move(window, to: to); send(window, .leftMouseUp)
+                    let now = window.frame
+                    check(now.minX >= area.minX && now.maxX <= area.maxX && now.maxY <= area.maxY && (now.minY >= area.minY || now.maxY == area.maxY), "\(name), display \(n + 1), corner \(Int(to.x)),\(Int(to.y)): can be reached")
+                }
+            }
+        }
+        corners(whole, 200, 16, "chat")
+        let saved = UserDefaults.standard.string(forKey: "chat"), was = whole.frame
+        press(whole, 200, 16); by(whole, was.midX > pointer.x ? 40 : -40, 0); chat.bar.moved()
+        check(UserDefaults.standard.string(forKey: "chat") == saved && whole.frame != was, "saves nothing mid-drag, and the bar doesn't pull it back")
+        send(whole, .leftMouseUp); check(UserDefaults.standard.string(forKey: "chat") == NSStringFromRect(whole.frame), "saves where it ends up")
+        press(whole, 200, 16); move(whole, to: NSPoint(x: NSScreen.screens[0].visibleFrame.midX, y: NSScreen.screens[0].visibleFrame.midY)); chat.hide()
+        check(!whole.dragging && UserDefaults.standard.string(forKey: "chat") == NSStringFromRect(whole.frame), "closed mid-drag, it's let go and saved"); chat.show(); rest(0.1)
         check(!chat.log.text.mouseDownCanMoveWindow, "its words are for selecting")
         func find(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(find) }
         check(find(whole.contentView!).contains { ($0 as? NSTextField)?.isEditable == true && !$0.mouseDownCanMoveWindow }, "and its box is for typing")
-        let stop = Overlay.bar("Riff is working", [("Stop", {})]).contentView!
+        let pill = Overlay.bar("Riff is working", [("Stop", {})]) as! Floating, stop = pill.contentView!
+        pill.alphaValue = 0.01; pill.ignoresMouseEvents = true; pill.orderFrontRegardless()
+        let rested = pill.frame; press(pill, 40, rested.height / 2); by(pill, 40, 60); send(pill, .leftMouseUp); check(pill.frame == rested, "invented events can't drag the Stop panel")
+        pill.allowed = { _ in true }; corners(pill, 40, rested.height / 2, "Stop panel"); pill.orderOut(nil)
+        let ask = Overlay.bar("Delete the spring menu?", note: "A description", [("Don't", {}), ("Allow", {})]) as! Floating
+        ask.alphaValue = 0.01; ask.ignoresMouseEvents = true; ask.orderFrontRegardless(); ask.allowed = { _ in true }; corners(ask, 40, ask.frame.height / 2, "Allow panel"); ask.orderOut(nil)
         check(stop.hitTest(NSPoint(x: 40, y: stop.frame.midY))?.mouseDownCanMoveWindow == true && find(stop).contains { $0 is NSButton && !$0.mouseDownCanMoveWindow }, "the Stop panel drags by its words, not its button")
         chat.hide(); bar.hide()
         check(!NSApp.isActive && !NSApp.windows.contains(where: \.isKeyWindow) && frontApp()?.processIdentifier == front, "his app kept the front and the keyboard")

@@ -54,9 +54,13 @@ class Floating: NSPanel {
         }
         super.sendEvent(event)
     }
+    /// All of it stays on the screen he let go on, so its buttons can be reached.
     private func letGo() {
         press = nil
-        if dragging { dragging = false; dragged(true) }
+        guard dragging else { return }
+        dragging = false
+        if let area = Bar.pointed?.visibleFrame { setFrameOrigin(Bar.inside(frame, area).origin) }
+        dragged(true)
     }
     override func orderOut(_ sender: Any?) { letGo(); super.orderOut(sender) }
 }
@@ -151,7 +155,7 @@ class Floating: NSPanel {
     private static func screen(_ id: CGDirectDisplayID) -> NSScreen? { NSScreen.screens.first { Self.id($0) == id } }
     /// Stays the same when he unplugs a display and plugs it back in, unlike its number.
     private static func name(_ id: CGDirectDisplayID) -> String { CGDisplayCreateUUIDFromDisplayID(id).map { CFUUIDCreateString(nil, $0.takeRetainedValue()) as String } ?? "\(id)" }
-    private static var pointed: NSScreen? { let pointer = Floating.pointer(); return NSScreen.screens.first { NSMouseInRect(pointer, $0.frame, false) } ?? NSScreen.main }
+    static var pointed: NSScreen? { let pointer = Floating.pointer(); return NSScreen.screens.first { NSMouseInRect(pointer, $0.frame, false) } ?? NSScreen.main }
 
     /// Puts it where he wants it, or on the screen with his pointer if that place isn't there now.
     private func arrange() {
@@ -163,10 +167,10 @@ class Floating: NSPanel {
         place()
     }
     private func keep(_ new: Pin?) { pin = new; UserDefaults.standard.set(new.flatMap { try? JSONEncoder().encode($0) }, forKey: "bar") }
-    /// It goes where he drags it, and stays where he lets go, all of it on that screen.
+    /// It goes where he drags it, and stays where he lets go.
     private func dragged(_ done: Bool) {
         guard let screen = Self.pointed else { return }
-        let area = screen.visibleFrame, frame = done ? Self.inside(panel.frame, area) : panel.frame
+        let area = screen.visibleFrame, frame = panel.frame
         (display, top) = (Self.id(screen), NSPoint(x: frame.midX, y: frame.maxY))
         if done { keep(Pin(screen: Self.name(display), x: (top.x - area.minX) / area.width, y: (area.maxY - top.y) / area.height)) }
         place()

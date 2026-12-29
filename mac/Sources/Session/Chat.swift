@@ -62,7 +62,7 @@ import SwiftUI
     func prepare() {
         panel.contentView?.layoutSubtreeIfNeeded()
         Aside.add(panel)
-        panel.dragged = { [weak self] _ in self?.keep() }
+        panel.dragged = { [weak self] done in if done { self?.keep() } }
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { if let self, self.visible { self.place() } }
         }
@@ -130,6 +130,7 @@ import SwiftUI
     private func keep() { kept = panel.frame; UserDefaults.standard.set(NSStringFromRect(panel.frame), forKey: "chat") }
     /// Where he left it, or right under the bar.
     private func place() {
+        guard !panel.dragging else { return }
         if let kept, pinned { return panel.setFrame(kept, display: true) }
         let from = bar.spot, area = (NSScreen.screens.first { $0.frame.intersects(from) } ?? NSScreen.main)?.visibleFrame ?? .zero
         let size = NSSize(width: min(480, area.width), height: min(560, area.height - 80)), under = from.minY - 6
