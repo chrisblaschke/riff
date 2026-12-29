@@ -698,6 +698,8 @@ export class MacSession {
 				break;
 			case "list": if (!this.#ended) this.list.take(m); break;
 			case "muted": if (m.on === true) { this.#dictating?.abort(); this.#dropWords(); } break;
+			// The first syllable may precede Command. Drop it before the first silent frame can finish a request.
+			case "dictating": if (this.listening) this.#dropWords(); break;
 			case "dictate": {
 				if (!this.listening || this.#held || typeof m.id !== "string" || m.id.length > 64 || typeof m.pcm !== "string") break;
 				this.#dictating?.abort();

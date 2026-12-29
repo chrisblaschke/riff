@@ -35,7 +35,7 @@ final class Session: ObservableObject, @unchecked Sendable {
     private let calls = DispatchQueue(label: "riff.calls", qos: .userInteractive, attributes: .concurrent)
     private static let allowed: Set<String> = ["ready", "status", "windows", "see", "at", "look", "list", "do", "stop", "draw", "note", "clear", "bar"]
     private let dictation = Dictation()
-    @MainActor private var dictating: String?
+    private var diverting = false   // sound queue only
     private var ear = Ear(), pieces = 0        // the sound queue only
     private let health = Locked(Health(at: 0)), sending = NSLock()
     @MainActor private var sound = Health.State.starting, microphone = "", clock: Timer?, reported = 0.0, looked = 0.0, worked = 0.0, joined = false, settled = false, redialed = 0.0, redials = 0, answered = 0.0
@@ -78,12 +78,6 @@ final class Session: ObservableObject, @unchecked Sendable {
         dictation.submit = { [unowned self] id, sound in
             let pcm = sound.base64EncodedString()
             if dictation.enabled() { send(["type": "dictate", "id": id, "pcm": pcm]) }
-        }
-        dictation.show = { [unowned self] line in
-            DispatchQueue.main.async { [self] in
-                dictating = line
-                refresh()
-            }
         }
         Watch.shared.onCommand = { [unowned self] in dictation.command($0) }
         voice.heard = { [unowned self] in heard($0, $1) }
@@ -228,7 +222,7 @@ final class Session: ObservableObject, @unchecked Sendable {
     @MainActor func end() {
         guard on else { return }
         live.change { $0.bump(); $0.on = false }
-        dictation.cancel(); dictating = nil
+        dictation.cancel()
         Watch.shared.stop()
         voice.stop()
         eyes.end()
@@ -369,7 +363,10 @@ final class Session: ObservableObject, @unchecked Sendable {
     private func heard(_ sound: Data, _ level: Float) {
         let live = live.value
         guard live.on else { return }
-        let held = !live.muted && !live.deaf && dictation.capture(sound)
+        let down = CGEventSource.flagsState(.hidSystemState).contains(.maskCommand)
+        let held = !live.muted && !live.deaf && dictation.capture(sound, commandDown: down)
+        if held && !diverting && live.ready { send(["type": "dictating"]) }
+        diverting = held && live.ready
         if held { health.change { $0.excuse() } }
         else if !live.muted, !live.deaf, ear.hear(level) { eyes.busy(3); eyes.look("speech"); Control.shared.live.speech() }
         let piece = held || live.muted || live.deaf ? Voice.quietChunk : sound
@@ -547,7 +544,7 @@ final class Session: ObservableObject, @unchecked Sendable {
             : bar.question != nil ? "Needs an answer" : kind == .working || kind == .done || kind == .failed ? "" : reading ? "Answered" : kind == .hearing ? "Hearing you"
             : bar.muted ? muted : "You're on a call, so I'll only write"
         if bar.call != call { bar.call = call }
-        if let dictating, !bar.muted, connected {
+        if let dictating = dictation.status, !bar.muted, connected {
             let mode: BarState.Kind = dictating == "Transcribing…" ? .working : .hearing
             if bar.line != dictating { bar.line = dictating }
             if bar.kind != mode { bar.kind = mode }

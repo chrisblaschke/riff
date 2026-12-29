@@ -13,7 +13,17 @@ final class Dictation: @unchecked Sendable {
     private let queue = DispatchQueue(label: "riff.dictation", qos: .userInitiated)
     var enabled: () -> Bool = { false }
     var submit: (String, Data) -> Void = { _, _ in }
-    var show: (String?) -> Void = { _ in }
+    // Read on the bar's regular refresh. Publishing and cancelling share the take's lock;
+    // a late focus read or transcript can never put a cancelled status back on screen.
+    private var line: String?, until = 0.0
+    var status: String? {
+        var message: String?
+        current.change { _ in if now() < until { message = line } }
+        return message
+    }
+    private func show(_ message: String, for take: Take) {
+        current.change { held in if held === take { line = message; until = .infinity } }
+    }
 
     /// On the event tap. We observe shortcuts but never consume the events.
     func command(_ down: Bool?) {
@@ -22,12 +32,12 @@ final class Dictation: @unchecked Sendable {
             guard enabled() else { return }
             cancel()
             let take = Take()
-            current.value = take
+            current.change { $0 = take; line = nil }
             // Don't read the focus or flash the bar for ordinary shortcuts. Capture audio from key-down.
             queue.asyncAfter(deadline: .now() + 0.18) { [self] in
                 guard active(take) else { return }
                 take.field = Field.focused()
-                if active(take) { show(take.field == nil ? "Focus a text field first" : "Dictating · release ⌘ to type") }
+                show(take.field == nil ? "Focus a text field first" : "Dictating · release ⌘ to type", for: take)
             }
             // If macOS ever drops key-up, discard the recording. Never pass an overlong hold to the assistant.
             queue.asyncAfter(deadline: .now() + 76) { [weak self, weak take] in
@@ -35,7 +45,7 @@ final class Dictation: @unchecked Sendable {
                 current.change { held in
                     if held === take { take.sound = Data(); take.overflow = true }
                 }
-                show("Too long · release ⌘ and try again")
+                show("Too long · release ⌘ and try again", for: take)
                 if !CGEventSource.flagsState(.hidSystemState).contains(.maskCommand) { finish(take, nil) }
             }
         } else {
@@ -55,7 +65,7 @@ final class Dictation: @unchecked Sendable {
                 guard !take.overflow else { return finish(take, "Dictate up to 75 seconds at a time") }
                 guard clip.count >= 6400, active(take) else { return finish(take, nil) }
                 take.sent = true
-                show("Transcribing…")
+                show("Transcribing…", for: take)
                 submit(take.id, clip)
                 queue.asyncAfter(deadline: .now() + 23) { [weak self, weak take] in
                     if let take { self?.finish(take, "Dictation timed out") }
@@ -64,8 +74,11 @@ final class Dictation: @unchecked Sendable {
         }
     }
 
-    /// The ordinary listener gets silence even if there's no valid field or the take is too long.
-    func capture(_ piece: Data) -> Bool {
+    // Audio queue only. A click or chord cancels the take, not the silence:
+    // the rest of the sentence must never turn into an assistant command.
+    private var drainUntil = 0.0
+    func capture(_ piece: Data, commandDown: Bool) -> Bool {
+        if commandDown { drainUntil = now() + 0.1 }
         var took = false
         current.change { held in
             guard let held, !held.released else { return }
@@ -73,15 +86,15 @@ final class Dictation: @unchecked Sendable {
             if !held.overflow, held.sound.count + piece.count <= 75 * 32000 { held.sound.append(piece) }
             else { held.overflow = true }
         }
-        return took
+        return took || commandDown || now() < drainUntil
     }
     private func active(_ take: Take) -> Bool { current.value === take && enabled() }
     private func finish(_ take: Take, _ message: String?) {
-        var ended = false
-        current.change { held in if held === take { held = nil; ended = true } }
-        if ended {
-            show(message)
-            if message != nil { queue.asyncAfter(deadline: .now() + 2) { [self] in if current.value == nil { show(nil) } } }
+        current.change { held in
+            guard held === take else { return }
+            held = nil
+            line = message
+            until = now() + 2
         }
     }
     func cancel() { if let take = current.value { finish(take, nil) } }
@@ -100,20 +113,25 @@ final class Dictation: @unchecked Sendable {
     /// Never focus, click or submit. Pin the actual AX element and its selection, not a window title.
     private struct Field: Equatable {
         let pid: pid_t, element: Element, selection: NSRange?
+        // A non-activating panel can own the keyboard while the app behind it still has a selected field.
+        static func keyboard() -> Element? {
+            guard !IsSecureEventInputEnabled(), !onMain({ NSApp?.keyWindow != nil }),
+                  let field = Element(AXUIElementCreateSystemWide()).element(kAXFocusedUIElementAttribute),
+                  field.pid == frontApp()?.processIdentifier else { return nil }
+            return field
+        }
         static func focused() -> Field? {
-            guard !IsSecureEventInputEnabled(), let pid = frontApp()?.processIdentifier, Safety.refusal(pid: pid) == nil,
-                  let element = Element.app(pid).element(kAXFocusedUIElementAttribute), let facts = Facts.read(element)?.facts,
-                  facts.text, facts.enabled, !facts.password else { return nil }
+            guard let element = keyboard(), Safety.refusal(pid: element.pid) == nil,
+                  let facts = Facts.read(element)?.facts, facts.text, facts.enabled, !facts.password else { return nil }
+            let pid = element.pid
             var range = CFRange(), selection: NSRange?
             if let v = element.value(kAXSelectedTextRangeAttribute), CFGetTypeID(v) == AXValueGetTypeID(),
                AXValueGetValue(v as! AXValue, .cfRange, &range) { selection = NSRange(location: range.location, length: range.length) }
             return Field(pid: pid, element: element, selection: selection)
         }
         func insert(_ text: String, whileActive: () -> Bool) -> Bool {
-            let app = Element.app(pid)
             func safe() -> Bool {
-                frontApp()?.processIdentifier == pid && app.element(kAXFocusedUIElementAttribute) == element &&
-                element.string(kAXSubroleAttribute) != kAXSecureTextFieldSubrole && !IsSecureEventInputEnabled() &&
+                Self.keyboard() == element && element.string(kAXSubroleAttribute) != kAXSecureTextFieldSubrole &&
                 CGEventSource.flagsState(.hidSystemState).isDisjoint(with: [.maskCommand, .maskControl, .maskAlternate, .maskShift]) && whileActive()
             }
             let web = Reader().isWeb(pid)
