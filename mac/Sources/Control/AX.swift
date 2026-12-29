@@ -109,8 +109,8 @@ struct Facts: Equatable {
             facts.label = other.lazy.compactMap { $0 as? String }.first { !$0.isEmpty } ?? ""
             facts.source = "label beside it"
         }
-        if facts.label.isEmpty, coded.contains(role) { facts.code = words(v[15] as? String ?? "") }
         if let name = [kAXCloseButtonSubrole: "Close window", kAXMinimizeButtonSubrole: "Minimize window", kAXZoomButtonSubrole: "Zoom window", kAXFullScreenButtonSubrole: "Full screen"][facts.subrole] { facts.label = name }
+        if facts.label.isEmpty, coded.contains(role) { facts.code = words(v[15] as? String ?? "") }
         if !facts.password, valued.contains(role) { facts.value = describe(element.value(kAXValueAttribute)) }
         // Long lists in Finder and Mail only report what's on screen here.
         let children = [v[14], v[13], v[12]].lazy.compactMap { $0 as? [AXUIElement] }.first { !$0.isEmpty } ?? []

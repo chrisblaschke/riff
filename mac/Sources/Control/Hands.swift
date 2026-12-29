@@ -21,7 +21,8 @@ final class Hands: @unchecked Sendable {
 
         var isText: Bool { facts?.text == true }
         /// Something with a name Riff can read, or a text field, which only takes the caret.
-        var named: Bool { isText || !text.isEmpty }
+        /// A name only in the app's code, such as "paper Plane", isn't one he or Riff can go by.
+        var named: Bool { isText || !text.isEmpty && !(facts?.label.isEmpty == true && text == facts?.code) }
         var names: [String] { ([text, seenWords] + (element?.names ?? [])).filter { !$0.isEmpty } }
         /// For the panel: only what Riff read, never what Astra said.
         var described: String {
@@ -469,7 +470,7 @@ final class Hands: @unchecked Sendable {
         if why != nil, Safety.few {
             let words = names.contains(where: Safety.isVague) ? target?.element.flatMap(dialog(around:)) : nil
             let page = target?.web == true ? window.flatMap(reader.element(for:)).flatMap { Address.of($0, pid: pid) } : nil
-            why = Safety.finalRisk(pid: pid, host: page.flatMap { URLComponents(string: $0)?.host }, title: window?.title ?? "", names: names, named: named && target?.facts?.code.isEmpty != false, button: target?.facts?.role == kAXButtonRole, dialog: words, what: what, reason: reason, marked: step.risky == true, command: runs(step, target, reason))
+            why = Safety.finalRisk(pid: pid, host: page.flatMap { URLComponents(string: $0)?.host }, title: window?.title ?? "", names: names, named: named, button: target?.facts?.role == kAXButtonRole, dialog: words, what: what, reason: reason, marked: step.risky == true, command: runs(step, target, reason))
         }
         // A step with an approval must be the one he approved, even if it looks harmless now.
         if why == nil, step.approval == nil { job.authorized = true; return }
