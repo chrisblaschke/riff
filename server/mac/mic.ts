@@ -42,8 +42,8 @@ export class Mic {
 	}
 	/** A short listen after a visible Play action, from this same open mic. Never fetch earlier room audio. */
 	async playback(after: number, signal: AbortSignal) {
-		const end = after + 3000;
-		if (end > this.ms) await Bun.sleep(end - this.ms);
+		const end = after + 3000, giveUp = Date.now() + 5000;
+		while (this.ms < end && !this.#off && !signal.aborted && Date.now() < giveUp) await Bun.sleep(50);
 		signal.throwIfAborted();
 		if (this.#off || this.#speaking || this.ms - after < 500 || after * 16 < this.#origin) return;
 		const pcm = this.#pcm.slice(after * 16 - this.#origin, Math.min(this.#end, end * 16) - this.#origin);

@@ -226,7 +226,9 @@ export const bare = (words: string) =>
 export class MacSession {
 	#gen = -1; #stopped = -1; #audioCurrent = false; #closed = false; #ended = false;
 	#mic?: Mic; #turn?: Turn;
-	#example?: { window: number; pcm: Int16Array; measured: string; expiry: ReturnType<typeof setTimeout> };
+	#example?: { window: number; url?: string; pcm: Int16Array; measured: string; expiry: ReturnType<typeof setTimeout> };
+	/** Only where he made it: another tab is another place. */
+	#exampleIn(view?: View) { const w = view?.front?.window, e = this.#example; return e && w && e.window === w.id && e.url === address(w.url) ? e : undefined; }
 	#forgetSound() { clearTimeout(this.#example?.expiry); this.#example = undefined; }
 	#apps: App[] = [];
 	#displays: { id: number; frame: number[] }[] = [];
@@ -581,7 +583,7 @@ export class MacSession {
 			const turn = this.#maybe ? undefined : this.#turn, first = !written; written = true;
 			if (!turn?.voice) return;
 			if (first) this.#look(turn);
-			if (cued(h.text) || this.#example && this.#example.window === this.#control.view?.front?.window?.id && revising(h.text)) this.#mic?.sounds();
+			if (cued(h.text) || this.#exampleIn(this.#control.view) && revising(h.text)) this.#mic?.sounds();
 			if (this.#mic?.speaking && !turn.acted && !turn.echo && !this.#control.waiting) this.#hearing(h.text);
 		}), () => (this.#turn?.look?.names ?? this.#names(this.#control.view)).labels);
 	}
@@ -664,6 +666,7 @@ export class MacSession {
 			this.#state("idle");
 			return;
 		}
+		if (m.type === "chat" && m.fresh === true) this.#forgetSound();
 		if (m.type === "chat") return this.#chat?.asked(m); // he can read back, and start afresh, without a session
 		if (this.#ended && m.type !== "listen") return;
 		if (this.#held && (m.type === "typed" || m.type === "choice")) return this.#caption(this.#held, "riff");
@@ -1119,7 +1122,7 @@ export class MacSession {
 		return like.length ? Math.max(...like) : this.#company ? NaN : 1;
 	}
 	async #think(turn: Turn, input: Pick<Input, "audio" | "typed" | "points"> & { clicked?: boolean }, t?: Take, tried?: { step: Step; result: Result }, own?: AbortSignal, better?: { heard: Heard; sound?: Sound }) {
-		let retrySound: typeof better, cancelled = false, touched = false;
+		let retrySound: typeof better, cancelled = false, touched = false, /** He was taken somewhere, or a thread was sent to, instead. */ went = false;
 		// A late transcript mustn't bypass verification of an earlier action.
 		const unsure: { step: Step; before?: View; seen?: boolean; fixed?: boolean }[] = [];
 		const brain = this.brain!, control = this.#control;
@@ -1144,7 +1147,7 @@ export class MacSession {
 			// "Make a sound like wah, wah, wah": the words written down can't say how it went, so Astra listens, with the timing measured.
 			const recording = () => t && this.#mic ? this.#mic.recording(t) : input.audio!;
 			const words = better?.heard.words ?? h?.text ?? input.typed;
-			const eligible = t && !tried && !turn.question, example = eligible && this.#example?.window === view?.front?.window?.id ? this.#example : undefined;
+			const eligible = t && !tried && !turn.question, example = eligible ? this.#exampleIn(view) : undefined;
 			const cue = eligible && h && sounding(h.text);
 			const pcm = cue || better?.sound ? recording() : undefined, sound = better?.sound ?? (pcm && imitation(pcm, h!, t!.start, cue));
 			const music = !!sound || !!(example && words && revising(words)), samples = !!sound && sampling(words!);
@@ -1226,7 +1229,7 @@ export class MacSession {
 						const at = input.points.at(-1)?.at, name = String(at?.control ?? "").match(/^k\d+ (\w+ "[^"]+")/)?.[1];
 						if (name) brain.lately("pointed", `${name} in ${at.app}`);
 					}
-					if (eligible && !better && !sound && voice !== "else" && to !== "other" && !echoed(words, turn.echo) && words !== h?.text) {
+					if (eligible && !better && !sound && !went && !(guarded && !now.his) && voice !== "else" && to !== "other" && !echoed(words, turn.echo) && words !== h?.text) {
 						// The first decoder often drops the imitation. Withdraw its plan, not the take.
 						const revised = sounding(words);
 						const found = revised && (revised === true || !cue) ? imitation(recording(), { text: words, words: h?.words ?? [] }, t!.start, revised) : undefined;
@@ -1236,10 +1239,10 @@ export class MacSession {
 							if (!touched) off.abort(); // don't interrupt a dispatched action
 						}
 					}
-					if (sound && measured && his && window?.id && (sound.again || sound.from || sound.to === 0)) {
+					if (sound && measured && now.his === true && window?.id && (sound.again || sound.from || sound.to === 0)) {
 						const start = sound.hits[sound.from].from, end = Math.min(start + 6000, sound.hits[sound.to].to);
 						this.#forgetSound();
-						this.#example = { window: window.id, pcm: pcm!.slice(start * 16, end * 16), measured: measured.slice(0, 3000), expiry: setTimeout(() => this.#forgetSound(), 5 * 60_000).unref() };
+						this.#example = { window: window.id, url: address(window.url), pcm: pcm!.slice(start * 16, end * 16), measured: measured.slice(0, 3000), expiry: setTimeout(() => this.#forgetSound(), 5 * 60_000).unref() };
 					}
 					if (asked || retrySound) return; // the app clears a question when his words come in
 					if (h && sameWords(plain(words), plain(h.text))) return;
@@ -1469,13 +1472,12 @@ export class MacSession {
 					this.#log = [];
 					const before = shown;
 					if (this.#marked) { control.clearDrawings(); this.#marked = false; }
-					if (music && this.#mic) play = { mic: this.#mic, after: this.#mic.ms };
 					const result = await control.run(steps, abort, false, shown, input.points).catch(() => "lost" as const), log = JSON.stringify(this.#log).slice(0, 2500);
 					abort.throwIfAborted();
 					if (result === "done") for (const s of steps) if (!navigation.has(s.act) || s.act === "open") brain.lately("did", [s.act, label(s.on, before) ?? s.what ?? (s.path as string[] | undefined)?.join(" > ") ?? s.keys, "in", s.app ?? shown?.front?.window?.app].filter(Boolean).join(" "));
 					if (result === "done") for (const s of steps) dictated = draft(s, app) && typeof s.on === "string" && !dictated ? { step: s, window: shown?.front?.window?.id } : undefined;
 					if (result === "done") {
-						acted = true;
+						acted = true; if (music && this.#mic) play = { mic: this.#mic, after: this.#mic.ms };
 						if (steps.some((s: Step) => s.act === "burst" && !s.taps)) return {
 							out: "Burst sent, not verified. Pixel changes don't prove placement. Count the visible results and check lengths before continuing. " + log,
 							more: await again(abort),
@@ -1747,7 +1749,7 @@ export class MacSession {
 			};
 			for (const [name, f] of Object.entries(tools)) tools[name] = async (args, abort, part) => {
 				turn.acted = true; if (!/^(?:job|sent|look|read|find_page|job_status|answer_job|threads|history|memory)$/.test(name)) this.#sentAt = 0;
-				try { const r = await f(args, abort, part); if (!r.failed && ["page", "undo_page", "mac", "draw", "bar", "job", "stop_job", "answer_job"].includes(name)) did = true; return r; } finally { if (busy === name) busy = ""; }
+				try { const r = await f(args, abort, part); if (!r.failed && ["page", "undo_page", "mac", "draw", "bar", "job", "stop_job", "answer_job"].includes(name)) did = true; return retrySound ? { ...r, stop: true } : r; } finally { if (busy === name) busy = ""; }
 			};
 			// He can't tell silence from nothing happening.
 			const waiting = async () => {
@@ -1776,6 +1778,7 @@ export class MacSession {
 				return heardAs.to === "riff" && !echoed(now.heard ?? "", turn.echo) && (dropped === "wait" || h ? heardAs.voice !== "else" : heardAs.voice === "his");
 			} }).then(async r => { if (first !== "brain") await mayAct(); return r; }).catch(async e => { if (first !== "place") throw e; });
 			if (!r) {
+				went = true; retrySound = undefined;
 				const happened = await opening!;
 				now.items = [{ type: "message", role: "assistant", content: [{ type: "output_text", text: happened }] }];
 				if (!now.id) brain.keep(now); // it may have looked something up first
@@ -1790,7 +1793,7 @@ export class MacSession {
 			replied = r.say; asked = !!r.ask;
 			if (r.ignored || r.waiting) console.log("mac brain:", r.ignored ? "ignored" : "waiting", "voice=" + heardAs.voice, "to=" + heardAs.to);
 			const dropped = (words: string) => { if (heardAs.to !== "other" && heardAs.voice !== "else" && now.heard && !echoed(now.heard, turn.echo)) this.#caption(words, "riff"); };
-			if (r.ignored) void Promise.resolve(hearing).then(() => { if (mine() && heardAs.to === "riff" && !tookBack.test(now.heard ?? "")) dropped("I wasn’t sure that was for me. Say it again?"); });
+			if (r.ignored) void Promise.resolve(hearing).then(() => { if (mine() && !retrySound && heardAs.to === "riff" && !tookBack.test(now.heard ?? "")) dropped("I wasn’t sure that was for me. Say it again?"); });
 			if (r.waiting) {
 				if (tookBack.test(now.heard ?? now.typed ?? "")) return this.#state("idle");
 				if (foreign()) return unwait();
@@ -1802,6 +1805,7 @@ export class MacSession {
 			else if (r.say) this.#say(r.say);
 			if (mine()) this.#state("idle", "", cancelled || r.ask || r.ignored || foreign() ? undefined : r.failed ? "failed" : did || r.say ? "done" : undefined);
 			if ((dictated || writtenPage) && h && hearing) await hearing;
+			if (retrySound) return;
 			if (writtenPage && copy && mine() && !asked && writtenPage.page === tab && this.#lastPage === tab && !this.#approval) {
 				const patch = copy.late(writtenPage.ops, () => tab?.describe?.() ?? "");
 				if (patch && tab?.apply) {
@@ -1846,6 +1850,7 @@ export class MacSession {
 				if (said!.id) brain.save(said!);
 				if (!retrySound || !mine() || cancelled) return;
 				if (unsure.length) { this.#say("I couldn’t confirm the last edit, so I stopped. I haven’t heard it play back."); return this.#state("idle"); }
+				turn.waiting = false; this.#thinking = true;
 				void this.#think(turn, input, t, undefined, own, retrySound);
 			});
 		}
