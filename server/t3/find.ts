@@ -2,7 +2,7 @@
 // Names come from a recognizer and titles are full of nicknames, so near spellings count, and what's close is listed rather than guessed at.
 import { isHis, isOwner, OWNER, PERSON } from "../owner.ts";
 import { remembers } from "../memory.ts";
-import { allThreads, lookAway, machines, scan, teammate, teammates, threadKey, threadOf, whoIs, type Row } from "../mac/places.ts";
+import { aboutSomething, allThreads, lookAway, machines, scan, teammate, teammates, threadKey, threadOf, whoIs, type Row } from "../mac/places.ts";
 import { unless } from "./mcp.ts";
 import type { AppThread, T3App } from "./app.ts";
 import type { Thread } from "./threads.ts";
@@ -34,18 +34,22 @@ const fromT3 = (t: any, env: string, host: string, project = ""): Row => ({ env,
 export function pastWork(said?: string): { name: string; args: object }[] | undefined {
 	const words = said?.trim() ?? "", ask = /^(?:(?:hey|okay|ok|so|um|uh|and|riff|please|(?:can|could|would) you)[, ]+)*(.*)$/is.exec(words)![1];
 	if (!/\b(?:what|which|who|whose|where|when|why|how|did|does|was|were|has|have|remember)\b/i.test(ask) || /^(?:open|go|take|bring|pull|switch|close|start|create|make|build|fix|tell (?!me\b)|ask|send|message|put|add|change|stop|cancel|archive|rename|move|reply|answer|write|draft|run|delete|remove|kill|fork|scroll|click|press|copy|paste|edit|settle|pin|have|type|where(?:['’]s| is) the)\b/i.test(ask) || /\b(?:and|then) (?:open|send|tell|ask|message|start|make|put|fix|change|write)\b/i.test(ask)) return;
-	if (words.split(/\s+/).length < 5 || /(?:[,…-]|\b(?:the|an?|to|of|for|with|about|and|or|but|if|we|you|remember|did|is|was|that|this|our|my|never ?mind|forget it|scratch that))\W*$/i.test(ask) && !/\?\s*$/.test(ask)) return; // he may not be done
+	if (words.split(/\s+/).length < (words.endsWith("?") ? 4 : 5) || /(?:[,…-]|\b(?:the|an?|to|of|for|with|about|and|or|but|if|we|you|remember|did|is|was|that|this|our|my|never ?mind|forget it|scratch that))\W*$/i.test(ask) && !/\?\s*$/.test(ask)) return; // he may not be done
 	const out: { name: string; args: object }[] = [], decided = /\bwhy (?:did|do|didn['’]?t|don['’]?t|were|are|aren['’]?t) we\b|\b(?:did|have) we (?:ever )?(?:decided?|agreed?|settled?|chosen?|choose|learned?|tr(?:y|ied))\b/i.test(ask);
 	const named = /(?:(?:(?<=[\p{Ll},] )(\p{Lu}[\w-]*)|\b(\p{Lu}[\w-]*)['’]s) )?\b(?:project memory|memory (?:for|of|about))\b/u.exec(ask), project = named?.[1] ?? named?.[2]; // a capital at the start is only a sentence
 	const here = /\bthis (?:T3 )?thread\b/i.test(ask);
 	if (remembers && !here && (decided || named || /\b(?:do|did) you remember\b|\b(?:in|from|your|our|saved) memory\b/i.test(ask))) out.push({ name: "memory", args: { query: ask.replace(/\b(?:(?:look|check|search) )?(?:(?:in|from|through|at) )?(?:the |my |our |your )?(?:\p{Lu}[\w-]*(?:['’]s)? )?(?:project )?memory\b[.,:;]?/u, "").trim() || ask, ...project && { project } } });
 	if (here) out.push({ name: "history", args: { query: ask, thread: "here" } });
 	else if (decided) out.push({ name: "history", args: { query: ask } });
-	else if (!out.length && /\b(?:which|what)\b[^.?!]{0,60}\bthreads?\b/i.test(ask) && !teammate(ask)) out.push({ name: "threads", args: { query: ask.match(/[^.?!]*\bthreads?\b[^.?!]*/i)![0].trim() } });
+	else if (!out.length && /\b(?:which|what)\b[^.?!]{0,60}\bthreads?\b/i.test(ask) && !teammate(ask)) {
+		const query = ask.match(/[^.?!]*\bthreads?\b[^.?!]*/i)![0].trim();
+		out.push({ name: "threads", args: { query, .../\b(?:newest|latest|most recent)\b/i.test(query) && { sort: "created" } } });
+	}
 	return out.length ? out : undefined;
 }
 
 export async function findThreads(call: Call, app: Partial<Pick<T3App, "threads">>, { query = "", who = "", sort }: { query?: string; who?: string; sort?: Order }, signal: AbortSignal): Promise<Found> {
+	if (!aboutSomething(query)) { sort ??= /\b(?:working|active)\b/i.test(query) ? "active" : "created"; query = ""; }
 	const notes: string[] = [], self = !who.trim() || /^(?:me|my|mine|i|his|him|himself)$/i.test(who.trim()) || who.trim().toLowerCase() === OWNER.toLowerCase(), order = sort ?? (query.trim() ? "best" : "created");
 	let named = self ? [] : whoIs(who); const away = !self && !named.some(p => isOwner(p.id));
 	const mayBe = (r: Row) => !r.archived && (away ? r.app && !r.person || named.some(p => p.id === r.person?.id) : !r.by);

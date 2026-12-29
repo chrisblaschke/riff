@@ -82,6 +82,11 @@ test("giving up on a slow thread stops its reads and starts no more, but not wha
 	expect(await go("slow1", false)).toEqual({ helpers: 5, stopped: 5 }); // the two still in line never start
 	expect((await go("slow2", true)).helpers).toBeGreaterThanOrEqual(7);
 });
+test("asked only for his newest thread, there's one, and for the newest on something, the newest of those", async () => {
+	await load({ rows, pages: [], apps: [], now });
+	for (const s of ["What's my newest thread?", "What threads do I have?", "What was the last thread I started?"]) { const a = pastWork(s)?.find(x => x.name === "threads")?.args as any; expect([s, (await findThreads(none, {}, a, signal)).matches[0]?.thread.threadId]).toEqual([s, "mine"]); }
+	expect(pastWork("What's the newest kiln thread?")).toEqual([{ name: "threads", args: { query: "What's the newest kiln thread", sort: "created" } }]);
+});
 test("a question about past work is only looked up ahead when it's whole, and a capital isn't a project by itself", () => {
 	const of = (s: string) => pastWork(s)?.find(x => x.name === "memory")?.args as any;
 	for (const s of ["Why did we", "Do you remember", "Why did we pick the", "Why did we pick that glaze, never mind"]) expect([s, pastWork(s)]).toEqual([s, undefined]);

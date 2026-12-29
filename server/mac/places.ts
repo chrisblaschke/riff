@@ -455,6 +455,8 @@ function teammatesOne(words: string) {
 }
 /** Words a request is made of. They say nothing about which thread it is. */
 const COMMON = new Set("can could would should do does did done doing has have had was were been being be every everything all any some something thing things which what whats when where who whose how why title titles name called exact exactly just one ones there about into out up his her their them they he she you us me tell find thread threads conversation t3 newest latest recent most tasked with".split(" "));
+/** Whether there's a subject in it, and not only "my newest thread". */
+export const aboutSomething = (s: string) => tokens(s).some(w => !SMALL.has(w) && !COMMON.has(w) && !/^(?:last|made|created|started|open|show|list|been|working|active|recently|am|im|ive|right|now|today)$/.test(w));
 const bags = new WeakMap<Row, { name: string[]; near: string[]; about: Set<string> }>();
 /** "DUDU28" is also "DUDU", and "Boat House" also "Boathouse". */
 const spelt = (s: string) => { const t = tokens(s); return [...t, ...t.flatMap((w, i) => [.../^(\p{L}{3,})\d+$/u.exec(w)?.slice(1) ?? [], ...i ? [t[i - 1] + w] : []])]; };
