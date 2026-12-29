@@ -28,14 +28,15 @@ class Floating: NSPanel {
     /// Whether this press may move it.
     var allowed: (NSEvent) -> Bool = { _ in true }
     private(set) var dragging = false
-    private var press: (at: NSPoint, origin: NSPoint)?
+    /// Where he pressed, and the top left then: a caption can make the bar taller under his hand, and it grows down.
+    private var press: (at: NSPoint, corner: NSPoint)?
     static var pointer: () -> NSPoint = { NSEvent.mouseLocation }
 
     override func sendEvent(_ event: NSEvent) {
         switch event.type {
         case .leftMouseDown:
             letGo()
-            if contentView?.hitTest(event.locationInWindow)?.mouseDownCanMoveWindow == true, allowed(event) { press = (convertPoint(toScreen: event.locationInWindow), frame.origin) }
+            if contentView?.hitTest(event.locationInWindow)?.mouseDownCanMoveWindow == true, allowed(event) { press = (convertPoint(toScreen: event.locationInWindow), NSPoint(x: frame.minX, y: frame.maxY)) }
         case .leftMouseDragged:
             guard let press else { break }
             let to = Self.pointer(), x = to.x - press.at.x, y = to.y - press.at.y
@@ -45,7 +46,7 @@ class Floating: NSPanel {
                 // A button under it sees him let go far away, so it isn't pressed.
                 if let up = NSEvent.mouseEvent(with: .leftMouseUp, location: NSPoint(x: -9999, y: -9999), modifierFlags: [], timestamp: event.timestamp, windowNumber: windowNumber, context: nil, eventNumber: event.eventNumber, clickCount: 1, pressure: 0) { super.sendEvent(up) }
             }
-            setFrameOrigin(NSPoint(x: (press.origin.x + x).rounded(), y: (press.origin.y + y).rounded()))
+            setFrameTopLeftPoint(NSPoint(x: (press.corner.x + x).rounded(), y: (press.corner.y + y).rounded()))
             return dragged(false)
         case .leftMouseUp:
             if dragging { return letGo() }
