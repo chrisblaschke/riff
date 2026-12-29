@@ -174,7 +174,7 @@ Shapes: `point` (moves Riff's cursor there without clicking), `circle`, `box`, `
 ## note
 Writes a few words beside each thing, in the empty space of its window, one after another. Riff picks the place from a picture and draws the line. If something is scrolled out of view, it waits until he has read the notes already there, takes them down, scrolls there and goes on. Notes come down when what they're about moves. `quick` gives less time to read.
 ```json
-{"message":"note","quick":true,"marks":[{"shape":"text","on":"k12","text":"Ask in plain English"},{"shape":"text","on":"k30","text":"Drop blowouts and Flagg wins"}]}
+{"message":"note","quick":true,"marks":[{"shape":"text","on":"k12","text":"Ask in plain English"},{"shape":"text","on":"k30","text":"Rain adds 12 minutes"}]}
 {"drawn":2,"ms":31}
 ```
 It replies once they're on their way, not when the pen is done. `error` says which couldn't be placed.
