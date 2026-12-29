@@ -277,3 +277,10 @@ test("reopening one he half names finds the ones he's still on", async () => {
 	expect(await open("Reopen the Garden main thread")).toEqual(["Garden beds main list", "Garden paths main list", "Garden main"]);
 	expect(await open("Open the old invoices thread")).toBe("Old invoices");
 });
+test("a helper's thread in front of him is the one he names, before one in the list that only sounds like it", async () => {
+	const { worker, sent } = await setup(), now = { focused: true, thread: { environmentId: "local", threadId: "helper", title: "Sundial menu helper" } } as any, seen = async () => ({ then: now, now });
+	worker.app = { state: async () => now, run: async () => ({ ok: true }) } as any;
+	await worker.start("Tell the Sundial menu helper thread to listen to it too.", {}, signal, undefined, { thread: "Sundial", seen });
+	expect(sent.at(-1)!.to).toBe("helper");
+	expect(await worker.report("sundial menu helper", { seen }).then(() => "read", e => e.message)).not.toContain("Ask which");
+});

@@ -253,12 +253,12 @@ export class Worker {
 	async #where(m: Meant | undefined, name: string | undefined, r: Route): Promise<To | undefined> {
 		if (r.to) return r.to;
 		if (m?.to === "named") {
-			const pin = this.feedback.named(m.name); if (pin) return { thread: pin };
+			const pin = this.feedback.named(m.name) ?? await this.#inFront(m.name, r); if (pin) return { thread: pin };
 			const said = !jobThreads(m.name).target && !jobThreads(m.name).choices.length ? m.name.replace(PLAIN, "") : m.name, { target, choices } = jobThreads(said), all = target ? [target] : choices, theirs = name && !/^(?:here|that|main|new|side|last|worker|other)$/.test(name) ? this.history.get(name) ?? jobThreads(name).target : undefined;
 			if (theirs && all.some(t => at(t) === at(theirs))) return { thread: theirs }; // it knows which of several
 			if (theirs && target) throw choose([target, theirs]);
 			if (theirs && !all.length) throw choose([theirs]); // nothing has the name he said, so what the brain made of it needs his yes
-			return { thread: await this.#inFront(m.name, r) ?? this.#named(said, undefined, true) };
+			return { thread: this.#named(said, undefined, true) };
 		}
 		const to = m?.to ?? name;
 		if (to === "new") {
