@@ -1,5 +1,5 @@
 // One channel per T3 thread. Only work without a destination needs Riff's own worker.
-import { isHis, MAC, OWNER, ROOT, SAID } from "../owner.ts";
+import { isHis, PERSON, isOwner, MAC, OWNER, ROOT, SAID } from "../owner.ts";
 import { readFileSync } from "node:fs";
 import { called, homes, jobThreads, openPlace, threadAt, threadPlace, titled } from "./places.ts";
 import { corrects, directJob, meant, moves, Receipts, Which, type Held, type Home, type Meant, type Receipt, type To } from "./where.ts";
@@ -562,7 +562,7 @@ class Channel {
 			const old = await t3.call("t3_thread_read", { ...this.#env, threadId, limit: 1, runLimit: 1 }).catch(e => { if (gone(e)) return; throw e; });
 			const t = old?.thread;
 			if (!t || t.archived) threadId = undefined;
-			if (t?.parentThreadId && !target?.side && !target?.front || t && !isHis(t)) throw new Error("Not his thread. Ask which of his own threads to use.");
+			if (t?.parentThreadId && !target?.side && !target?.front || t && !isHis(t) || target?.front && t?.parentThreadId && PERSON && !isOwner(t.startedBy?.personId)) throw new Error("Not his thread. Ask which of his own threads to use.");
 			if (target && t?.title && t.title !== target.title) this.#keep({ target: target = { ...target, title: t.title } }); // renamed since
 			if (t?.latestRunId !== expected) stale();
 			if (t?.pendingRequestCount) throw new Error("That thread has a question waiting. Answer it first.");

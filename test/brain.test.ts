@@ -851,6 +851,6 @@ test("an id from another window isn't used, and nothing is handed in over a ques
 	expect(await go(form)).toBe("stale"); expect(sent.filter(c => c.message === "do").map(c => c.steps.length)).toEqual([1]);
 });
 test("asked to ask less, Riff still asks before what can't be taken back, and nothing else", () => {
-	for (const s of ["Delete the old one?", "Publish it now?", "Should I buy two?", "Click to confirm: go on?", "Empty the trash?", "Push it live?"]) expect([s, forGood.test(s)]).toEqual([s, true]);
+	for (const s of ["Delete the old one?", "Publish it now?", "Should I buy two?", "Click to confirm: go on?", "Empty the trash?", "Push it live?", "Post the announcement?", "Check out?", "Close your account?"]) expect([s, forGood.test(s)]).toEqual([s, true]);
 	for (const s of ["Send that to the thread?", "Merge the branch?", "Move it to the Trash?", "Turn on screen recording for it?", "Remove the border?", "Reset the zoom?"]) expect([s, forGood.test(s)]).toEqual([s, false]);
 });

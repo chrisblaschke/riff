@@ -71,15 +71,19 @@ enum Safety {
         """#)
     private static let sending = make("\\b(send(s|ing)?|submit(s|ting)?|repl(y|ies)|invit(e|es|ing))\\b")
     private static let destructive = make(#"\b(rm|rmdir|unlink|shred|truncate|mkfs\w*|dd|srm)\ |\ delete\b|git\ clean|reset\ +hard|(force|\ f)\b.*\bpush|push\b.*\ (force|f)\b|drop\ (table|database|schema)|delete\ from|erase|publish|deploy|\bprod\b"#)
-    private static let agents = ["com.openai.chat", "com.anthropic.claude", "com.t3tools"], agentSites = make("\\b(chat\\ ?gpt|claude|gemini|t3\\ code)\\b")
+    private static let agents = ["com.openai.chat", "com.anthropic.claude", "com.t3tools"], agentSites: Set<String> = ["chatgpt.com", "claude.ai", "gemini.google.com"]
+    /// What the button Return presses is about to do for good.
+    static func finalDefault(names: [String], dialog: String?) -> String? {
+        (names + [dialog].compactMap { $0 }).lazy.compactMap { find(final, $0) ?? find(sending, $0) }.first.map { "the button Return presses is about \"\($0)\"" }
+    }
 
     /// The same question when he wants to be asked less. `names` are on the thing itself, `what` is Riff's description, `reason` is about the action, and `command` is what a terminal would run.
-    static func finalRisk(pid: pid_t, web: Bool, title: String, names: [String], dialog: String?, what: String, reason: String?, marked: Bool, command: String?) -> String? {
-        let agent = listed(pid, agents) || web && find(agentSites, title) != nil
-        if let word = names.lazy.filter({ $0.count <= 40 || $0 == dialog }).compactMap({ find(final, $0) }).first {
-            return "it says \"\(word)\"" // a long name is a row or a title, not a button
-        }
-        if agent { return nil } // his own agents: a message there reaches nobody else
+    static func finalRisk(pid: pid_t, host: String?, title: String, names: [String], button: Bool, dialog: String?, what: String, reason: String?, marked: Bool, command: String?) -> String? {
+        // A long name is a row or a title, unless it's a button.
+        if let word = (names.filter { button || $0.count <= 40 } + [dialog].compactMap { $0 }).lazy.compactMap({ find(final, $0) }).first { return "it says \"\(word)\"" }
+        if let reason, reason.hasPrefix("the button Return") { return reason }
+        // His own agents: a message there reaches nobody else, whatever it's about. Only an icon goes by Riff's description.
+        if listed(pid, agents) || host.map(agentSites.contains) == true { return names.isEmpty && reason == nil ? find(final, what).map { "Riff's description says \"\($0)\"" } : nil }
         if let word = find(final, what) { return "Riff's description says \"\(word)\"" }
         if isTerminal(pid) {
             guard let command else { return nil }
@@ -88,7 +92,8 @@ enum Safety {
         if bundle(pid) == "com.apple.MobileSMS", isRegular(title) { return nil }
         if marked { return "Riff marked it as risky" }
         if let reason, reason.contains("send") || reason.contains("undo") { return reason }
-        return names.lazy.compactMap { find(sending, $0) }.first.map { "it says \"\($0)\"" }
+        if let word = names.lazy.compactMap({ find(sending, $0) }).first { return "it says \"\(word)\"" }
+        return names.isEmpty && clickRisk(what) != nil ? find(sending, what).map { "Riff's description says \"\($0)\"" } : nil
     }
     /// Everyone in the conversation, so a group with a stranger in it still asks.
     private static func isRegular(_ title: String) -> Bool {

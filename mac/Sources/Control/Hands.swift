@@ -468,7 +468,8 @@ final class Hands: @unchecked Sendable {
         }
         if why != nil, Safety.few {
             let words = names.contains(where: Safety.isVague) ? target?.element.flatMap(dialog(around:)) : nil
-            why = Safety.finalRisk(pid: pid, web: target?.web ?? false, title: window?.title ?? "", names: names + [words].compactMap { $0 }, dialog: words, what: what, reason: reason, marked: step.risky == true, command: runs(step, target))
+            let page = target?.web == true ? window.flatMap(reader.element(for:)).flatMap { Address.of($0, pid: pid) } : nil
+            why = Safety.finalRisk(pid: pid, host: page.flatMap { URLComponents(string: $0)?.host }, title: window?.title ?? "", names: names, button: target?.facts?.role == kAXButtonRole, dialog: words, what: what, reason: reason, marked: step.risky == true, command: runs(step, target, reason))
         }
         // A step with an approval must be the one he approved, even if it looks harmless now.
         if why == nil, step.approval == nil { job.authorized = true; return }
@@ -504,10 +505,10 @@ final class Hands: @unchecked Sendable {
     }
 
     /// What a terminal would run: the typed lines, the clipboard, or the line the cursor is on. Nil when the step runs nothing.
-    private func runs(_ step: Step, _ target: Target?) -> String? {
+    private func runs(_ step: Step, _ target: Target?, _ reason: String?) -> String? {
+        if reason == Self.pasting { return NSPasteboard.general.string(forType: .string) ?? "" }
         switch step.act {
         case "type": return step.text.flatMap { $0.contains(where: \.isNewline) ? $0 : nil }
-        case "menu": return NSPasteboard.general.string(forType: .string)
         case "keys": return target?.element?.string(kAXValueAttribute).map { String($0.trimmingCharacters(in: .whitespacesAndNewlines).split(whereSeparator: \.isNewline).last ?? "") } ?? ""
         case "drag": return ""
         default: return nil
@@ -1100,7 +1101,7 @@ final class Hands: @unchecked Sendable {
         let soft = sends?.sure == false
         let submit = text.contains("\n") && target.facts?.role != kAXTextAreaRole
         try authorize(step, job, "Typing \(Registry.quote(text))\(text.count > 120 ? " (\(text.count) characters)" : "")\(sends?.sure == true ? " and pressing Return" : "") in \(target.described)", pid: target.pid, window: window, target: target,
-                      reason: sends?.sure == true ? sends!.why : submit ? defaultRisk(window) : nil, &out)
+                      reason: Safety.few && submit ? defaultRisk(window) ?? (sends?.sure == true ? sends!.why : nil) : sends?.sure == true ? sends!.why : submit ? defaultRisk(window) : nil, &out)
         Overlay.shared.point(at: target.point)
         Signals.shared.watch(target.pid)
         let start = now()
@@ -1161,6 +1162,10 @@ final class Hands: @unchecked Sendable {
         guard let top = Element.app(window.pid).element(kAXFocusedWindowAttribute) ?? reader.element(for: window) else { return nil }
         let holders = [top] + top.children.filter { $0.string(kAXRoleAttribute) == kAXSheetRole }
         for button in holders.compactMap({ $0.element(kAXDefaultButtonAttribute) }) {
+            if Safety.few {
+                if let why = Safety.finalDefault(names: button.names, dialog: button.names.contains(where: Safety.isVague) ? dialog(around: button) : nil) { return why }
+                continue
+            }
             if let why = button.names.lazy.compactMap(Safety.risk(label:)).first { return why }
             if button.names.contains(where: Safety.isVague), dialog(around: button).flatMap(Safety.risk(sentence:)) != nil { return "of what the dialog says" }
         }
@@ -1228,7 +1233,7 @@ final class Hands: @unchecked Sendable {
         let names = target.names, around = Self.containers.contains(target.facts?.role ?? "") && target.text.isEmpty
         var reason: String?
         if shortcut.returns {
-            reason = Safety.submits(pid: target.pid, web: target.web, title: window.title, field: names.joined(separator: " "), facts: target.facts, held: shortcut.flags)?.why ?? defaultRisk(window)
+            reason = (Safety.few ? defaultRisk(window) : nil) ?? Safety.submits(pid: target.pid, web: target.web, title: window.title, field: names.joined(separator: " "), facts: target.facts, held: shortcut.flags)?.why ?? defaultRisk(window)
         } else if shortcut.deletes, !editable(target) {
             // Outside a field that can be edited, this deletes the selected message or file.
             reason = "it can delete something"
@@ -1282,10 +1287,11 @@ final class Hands: @unchecked Sendable {
         out.status = "done"; out.why = nil
         out.changed = [finder ? "Clipboard: \(files.count) file(s): \(files.prefix(5).joined(separator: ", "))" : "The clipboard changed."]
     }
+    private static let pasting = "it runs the commands on the clipboard"
     /// Pasting several lines into a terminal runs them.
     private func menuReason(_ title: String, _ pid: pid_t) -> String? {
         guard Safety.isTerminal(pid), title.lowercased().hasPrefix("paste"), NSPasteboard.general.string(forType: .string)?.contains(where: \.isNewline) == true else { return nil }
-        return "it runs the commands on the clipboard"
+        return Self.pasting
     }
 
     // Menu state can lag the keyboard focus established by editing().
