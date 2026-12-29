@@ -47,12 +47,13 @@ const noise = random(5), thump = make(180, t => Math.sin(2 * Math.PI * (60 + 90 
 type Case = { name: string; made: () => Promise<Made>; right: (steps: any[], files: string[], say: string) => string | undefined };
 const all = () => Object.values(loft.notes).flat();
 const placed = (want: number[]) => () => { const got = [...new Set(all().map(n => n[0]))].sort((a, b) => a - b); return got.join() === want.join() ? undefined : `steps ${got.join(" ") || "none"}, wanted ${want.join(" ")}`; };
+// A session has one speaker: changing synthetic voices between turns trips Riff’s speaker check.
 const cases: Case[] = [
-	{ name: "wah-slow", made: async () => put(await said("Make a sound like"), [await said("Wah!"), await said("Wah.")], [0, 500, 1000, 1500]), right: () => placed([0, 4, 8, 12])() ?? (loft.lfo && loft.values.k25 > 0 ? undefined : "the filter doesn't move") },
+	{ name: "wah-slow", made: async () => put(await said("Make a sound like", "paul"), [await said("Wah!", "paul"), await said("Wah.", "paul")], [0, 500, 1000, 1500]), right: () => placed([0, 4, 8, 12])() ?? (loft.lfo && loft.values.k25 > 0 ? undefined : "the filter doesn't move") },
 	{ name: "wah-fast", made: async () => put(await said("Make the bass go like", "paul"), [await said("Wah!", "paul"), await said("Wah.", "paul")], [0, 250, 500, 750, 1000, 1250], { noise: 18 }), right: placed([0, 2, 4, 6, 8, 10]) },
-	{ name: "chops", made: async () => put(await said("Chop up my voice at this speed.", "jane"), [await said("Surprise!", "jane"), await said("Surprise.", "jane")], [0, 750, 1500, 2250], { gap: 350 }), right: (s, files, say) => files.filter(f => f.endsWith(".wav")).length < 2 ? "no files" : loft.sample ? undefined : /music|folder|riff/i.test(say) ? undefined : "nothing placed" },
+	{ name: "chops", made: async () => put(await said("Chop up my voice at this speed.", "paul"), [await said("Surprise!", "paul"), await said("Surprise.", "paul")], [0, 750, 1500, 2250], { gap: 350 }), right: (s, files, say) => files.filter(f => f.endsWith(".wav")).length < 2 ? "no files" : loft.sample ? /loop/i.test(loft.sample) ? placed([0])() : placed([0, 6, 12, 18])() : /music|folder|riff/i.test(say) ? undefined : "nothing placed" },
 	{ name: "hum", made: async () => put(await said("Add a melody that goes like this", "paul"), [hum([0, 4, 7, 4])], [0], { gap: 450 }), right: () => { const rows = all().sort((a, b) => a[0] - b[0]).map(n => n[1]); return placed([0, 4, 8, 12])() ?? (rows.join() === "7,5,3,5" ? undefined : `rows ${rows.join(" ")}`); } },
-	{ name: "beat", made: async () => put(await said("Make the drums go like this", "alba"), [thump, hiss], [0, 250, 500, 750, 1000, 1250, 1500, 1750], { gap: 450 }), right: placed([0, 2, 4, 6, 8, 10, 12, 14]) },
+	{ name: "beat", made: async () => put(await said("Make the drums go like this", "paul"), [thump, hiss], [0, 250, 500, 750, 1000, 1250, 1500, 1750], { gap: 450 }), right: placed([0, 2, 4, 6, 8, 10, 12, 14]) },
 	{ name: "plain", made: async () => put(new Int16Array(), [await said("Turn the resonance up to fifty.", "paul")], [0]), right: () => Math.abs(loft.values.k22 - 50) < 9 ? undefined : `resonance ${loft.values.k22}` },
 ];
 if (!process.env.RIFF_EARS) throw Error("Set RIFF_EARS, as Riff has it");
@@ -62,11 +63,13 @@ const server = Bun.spawn([process.execPath, "server/index.ts"], { env: { ...proc
 try {
 	const out = server.stdout.getReader(), text = new TextDecoder(); let first = text.decode((await out.read()).value);
 	const port = /127\.0\.0\.1:(\d+)/.exec(first)?.[1]; if (!port || port === "18470") throw Error("No isolated server");
-	void (async () => { for (;;) { const r = await out.read(); if (r.done) break; const s = text.decode(r.value); if (/mac sound hits|words=/.test(s)) process.stdout.write("   " + s); } })();
-	await Bun.sleep(15_000); // the ears
+	let cold = true, measured = false;
+	void (async () => { for (;;) { const r = await out.read(); if (r.done) break; const s = text.decode(r.value); if (/mac sound hits/.test(s)) measured = true; if (/mac sound hits|words=/.test(s)) process.stdout.write("   " + s); } })();
 	for (const c of cases.filter(c => !pick.length || pick.includes(c.name))) {
 		const ws = new WebSocket(`ws://127.0.0.1:${port}/mac`, { headers: { "tailscale-user-login": login } } as any);
 		await new Promise<void>((ok, no) => { ws.onopen = () => ok(); ws.onerror = () => no(Error("Upgrade failed")); });
+		measured = false;
+		if (cold) { await Bun.sleep(15_000); cold = false; } // The first Mac connection starts the ears.
 		const before = new Set(new Bun.Glob("**/*.wav").scanSync(folder));
 		loft = new Loft(); let n = 0; const send = (m: object) => ws.send(JSON.stringify({ gen: 1, ...m })), view = (why: string) => send({ type: "view", n: ++n, ago: 0, why, pictures: [picture()], front: front() });
 		send({ type: "hello", build: "synthetic", displays: [{ id: 1, frame: [0, 0, 1280, 800] }], apps: [{ name: "Loft", running: true }, { name: "Finder", running: true }] }); send({ type: "listen", on: true }); view("listen");
@@ -84,7 +87,7 @@ try {
 		};
 		console.log(`\n${c.name}`); view("speech"); begun = performance.now();
 		for (let k = 0; at() < 45_000 && !(idle !== undefined && at() > idle + 2500 && idle > 0); k++) { await Bun.sleep(Math.max(0, begun + k * 20 - performance.now())); if (k % 50 === 8 && k < 60) view("speech"); ws.send((k + 1) * 320 <= pcm.length ? pcm.slice(k * 320, (k + 1) * 320) : new Int16Array(320)); }
-		const files = [...new Bun.Glob("**/*.wav").scanSync(folder)].filter(f => !before.has(f)), wrong = c.name !== "chops" && files.length ? "unexpected voice file" : c.right(steps, files, says.join(" "));
+		const files = [...new Bun.Glob("**/*.wav").scanSync(folder)].filter(f => !before.has(f)), wrong = measured !== (c.name !== "plain") ? "wrong listening path" : c.name !== "chops" && files.length ? "unexpected voice file" : c.right(steps, files, says.join(" "));
 		if (wrong) failures++;
 		console.log(`${wrong ? "WRONG: " + wrong : "right"}; first step ${act ?? "-"} ms, done ${idle ?? "-"} ms after the last sound${files.length ? "; " + files.join(", ") : ""}`); ws.close();
 	}

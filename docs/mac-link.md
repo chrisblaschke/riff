@@ -86,6 +86,14 @@ With just one matching tab, an idle page engine starts a model request in parall
 
 `bun test/mac-web.ts` runs an isolated socket replay using a temporary git project, Pocket speech, Silero and Astra. The same sound is sent to both microphones. It checks one edit, actual source changes, Mac captions and speech, Undo, a click instead of an edit, and listening notifications. `--timing` stops after the edit and prints milliseconds from the last audible sample to the caption and the first edited document received by the extension. `--question` tests a spoken follow-up. `--long` uses one push at the start of a long request.
 
+## Sounds made by voice
+
+With `RIFF_EARS` running, a spoken sound cue briefly lets a clear hum or beat continue the take even when the speech detector misses it. Only these cues extend the pause between hits to 480 ms. The server measures attacks, pitch, brightness and repeated phrases locally, then sends Astra the recording with those measurements and the visible controls. The repeat matcher handles up to 12 seconds; longer takes still get individual hit measurements. Tempo is an estimate. The same spacing can be quarters at one tempo or eighths at twice that tempo.
+
+A request to sample the voice can also write a cut and loop under `~/Music/Riff` through `RIFF_MAC_HOST` (SSH and `/usr/bin/python3` on the Mac). Only the rendered files are sent there. The loop keeps the performed spacing, while the suggested grid positions are the nearest sixteenths. Import and placement use ordinary visible actions, including Finder drags and bursts, not an app-specific interface.
+
+`bun test/mac-sound.ts` measures known Pocket TTS rhythms and ordinary phrases. `bun test/mac-sound-live.ts` needs the local ears, ImageMagick, DejaVu Sans and ChatGPT login. It runs the real session against a simulated instrument and saves synthetic chops in a temporary directory. Pass case names such as `wah-fast hum chops` to run just those.
+
 ## Measuring a command
 
 The server prints a single `mac ms` line per turn, relative to the last voiced VAD frame or typed input. A negative time means work started while he was speaking. `caption` is when the server sent his words; `call` is the first action or drawing, not the result. `see` after the caption and `ask2` show an extra read and planning round. A separate `mac sound` line every three seconds reports piece count, unused count, mean and maximum RMS, largest arrival gap and queued milliseconds. Sustained unused sound produces a warning with the reason. The app's visible level meter runs locally.

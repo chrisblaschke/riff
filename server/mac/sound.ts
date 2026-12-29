@@ -16,7 +16,7 @@ export type Sound = {
 // ---- Is it one?
 
 /** About a sound, so he may have made it even if nothing legible follows. */
-const SURE = /\b(?:(?:sounds?|noises?|synth|bass(?:line)?|lead|beat|rhythm|melody|tune|drums?|riff|groove|chorus|hook) (?:that |should |to |which )?(?:(?:sounds?|go(?:es)?|going|is|be) )?(?:kind of |sort of |more |just |a bit )?like|(?:go(?:es)?|going) like|(?:beat|bass(?:line)?|melody|rhythm|tune|drums?|riff|groove|hook) (?:goes|should go|to go)|vocal chops?|beat ?box(?:ing)?|(?:i['’]?m|i['’]ll|let me) (?:humming|hum|singing|sing)|(?:at|in|to|with) (?:this|that|the same) (?:exact )?(?:speed|tempo|rhythm|timing|pace|groove|melody|tune))\b/i;
+const SURE = /\b(?:(?:sounds?|noises?|synth|bass(?:line)?|lead|beat|rhythm|melody|tune|drums?|riff|groove|chorus|hook) (?:that |should |to |which )?(?:(?:sounds?|go(?:es)?|going|is|be) )?(?:kind of |sort of |more |just |a bit )?like|(?:go(?:es)?|going) like|(?:beat|bass(?:line)?|melody|rhythm|tune|drums?|riff|groove|hook|kick|snare|lead) (?:that )?(?:goes|should go|to go)|vocal chops?|beat ?box(?:ing)?|(?:i['’]?m|i['’]ll|let me) (?:humming|hum|singing|sing)|(?:at|in|to|with) (?:this|that|the same) (?:exact )?(?:speed|tempo|rhythm|timing|pace|groove|melody|tune))\b/i;
 /** Only a sound when what follows is one. */
 const MAYBE = /\b(?:like(?: this| that| so)?|goes|chop(?:s|ped|ping)?|hum(?:med|ming)?|beats?|rhythm|over and over|imitate|mimic|loop(?:ed)?|samples?|sing|say(?:ing)?|do|make|play|add|put)\b/i;
 /** These alone are worth measuring the recording for. */
@@ -37,11 +37,12 @@ function repeated(words: string[]) {
 }
 /** No file tool on a plain imitation. Only offer it on an explicit request for a sample. */
 export const sampling = (text: string) => /\b(?:chop(?:s|ping)?|sampl(?:e|es|ing)|(?:use|loop|cut|save|record) (?:my|this) (?:voice|vocal|word|phrase))\b/i.test(text) && !/\b(?:don['’]?t|do not|never|without|no) (?:\w+ ){0,3}(?:chop|sampl|record|use|save|loop|cut)/i.test(text);
+const plainTalk = /\b(?:(?:this|that|it) sounds like (?:a|an|the|you|we|they|he|she|i)\b|what (?:do|does|did) .{1,40} sound like\b)/i;
 /** He's about to make one: what he has said so far stops right where the sound would come. */
-export const cued = (text: string) => { const last = text.trim().split(/\s+/).slice(-9).join(" "), m = SURE.exec(last); return !!m && last.slice(m.index + m[0].length).split(/\s+/).filter(Boolean).length < 2; };
+export const cued = (text: string) => { const last = text.trim().split(/\s+/).slice(-9).join(" "), m = SURE.exec(last); return !!m && !plainTalk.test(last) && last.slice(m.index + m[0].length).split(/\s+/).filter(Boolean).length < 2; };
 /** Whether he may be making a sound, going by the words alone. `true` settles it, `"maybe"` needs the recording to agree. */
 export function sounding(text: string): boolean | "maybe" {
-	if (text.length > 600) return false;
+	if (text.length > 600 || plainTalk.test(text)) return false;
 	const words = text.split(/[\s,.…!?;:]+|(?<=\p{L})[-–—]+(?=\p{L})/u).map(bare).filter(Boolean), run = repeated(words), odd = words.filter(w => NOISE.test(w) && !DOUBLED.test(w)).length;
 	const own = words.slice(run.at, run.at + run.size), chant = run.n >= 3 && !own.every(w => DOUBLED.test(w)), noise = run.n >= 2 && own.every(w => NOISE.test(w));
 	if (sampling(text) && /\b(?:my voice|me|like this|this word|this phrase)\b/i.test(text)) return true;
@@ -264,11 +265,12 @@ export function measure(pcm: Int16Array, words: Word[] = []): Sound | undefined 
 	});
 	// What follows the request: "like", "at this speed", "it goes".
 	const plain = text.join(" "), cue = [...plain.matchAll(/\b(?:sounds? like|like (?:this|that|so)|goes(?: like)?|like|(?:this|that|same) (?:speed|tempo|rhythm|melody|tune)|beat ?box|hum|sing) ?/g)].map(m => plain.slice(0, m.index! + m[0].length).trim().split(" ").length);
-	const starts = cue.map(n => n < words.length ? words[n].ms - 100 : (words[n - 1]?.ms ?? 0) + 260);
+	// The transcript may start at the second or third wah. Don't discard good audio waiting for that word.
+	const starts = cue.map(n => Math.min((words[n]?.ms ?? Infinity) - 100, (words[n - 1]?.ms ?? 0) + 320));
 	// A breath after the cue is a firmer boundary than a word timestamp. Keep the instruction out of the search.
-	const breaks = parts.filter((p, i) => i && p.from - parts[i - 1].to >= 9 && starts.some(s => Math.abs(p.from * MS - s) < 350));
+	const breaks = parts.filter((p, i) => i && p.from - parts[i - 1].to >= 9 && starts.some(s => p.from * MS >= s - 220 && p.from * MS < s + 680));
 	const begin = breaks[0]?.from ?? 0;
-	const again = repeats(f, parts.filter(p => p.from >= begin), starts);
+	const again = repeats(f, parts.filter(p => p.from >= begin), begin ? [begin * MS] : starts);
 	let from = 0, to = hits.length - 1;
 	if (again) { const inside = hits.flatMap((h, i) => (h.from + h.to) / 2 > again.from[0] - 20 && (h.from + h.to) / 2 < again.to.at(-1)! + 20 ? [i] : []); from = inside[0] ?? 0; to = inside.at(-1) ?? to; }
 	else if (begin) from = parts.findIndex(p => p.from === begin);
@@ -320,7 +322,7 @@ export function describe(s: Sound, song?: number): string {
 export const GUIDE = `HE MAY BE MAKING A SOUND with his voice: an imitation, a beat, a tune, or a word to chop up. Listen to the recording. If it's only talk, ignore this and do what he asks as usual.
 - Tell the request from the sound. MEASURED (data) has exact times, so take the rhythm from it and not from your own count. The words written down can miss or invent repeats. You judge what the sound is: a brightness that rises and falls in each hit is a filter opening, steady pitch is a note, unpitched is a drum or noise.
 - Make it in the app in front, with its own controls where he can see it, so he learns how. Notes or steps go in as one burst on the sixteenths given, for the song's tempo if it has one. Then the character: instrument or preset, filter, envelope, LFO, glide. A wah needs a filter that opens and closes on every hit. Leave the song's tempo alone unless it's empty or he asks.
-- His own voice only becomes a sample when he wants that ("chop it", "use my voice"): then call chops once, bring its file in, and place it. Otherwise don't call it.
+- His own voice only becomes a sample when he wants that ("chop it", "use my voice"): then call chops once, bring its file in, and place it. Otherwise don't call it. Prefer the single cut and visible steps when all the hits fit. If the pattern runs past the visible grid or falls between its steps, import the whole loop and trigger it once instead of losing hits.
 - End with one short sentence saying what you set and where, so he could do it himself. Don't claim to have heard the app play.`;
 
 // ---- His voice as a sample

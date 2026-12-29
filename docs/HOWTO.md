@@ -20,6 +20,12 @@
 - "Find out why the build failed and fix it." Longer work goes to T3. Riff says "On it" and tells you when it's done, with a button to open the thread.
 - "Come to the left screen", said to the bar itself.
 
+## Show Riff a sound
+
+With the instrument or grid visible, say “Make the bass go like this” and make the sound. Or say “Add a melody that goes like this” and hum it. Leave a small gap before the demonstration, not a separate turn. Riff listens for the rhythm and tone, then uses the app’s visible controls. Check the grid and settings it changed.
+
+To keep your voice, say “Chop up my voice at this speed” and repeat a word or short phrase in time. Riff saves a single cut and a whole-bar loop as WAV files in `~/Music/Riff` on the Mac. If the app can’t import them, drag the loop from that folder onto a track. A sound imitation by itself doesn’t save samples.
+
 ## Chrome page microphone on macOS
 
 The extension uses Riff.app's microphone so Chrome stays recognizable as a call app. Install both the app (`mac/install.sh`) and extension 1.3 or later. Only the page editor uses this bridge, not the standalone studio. If the app or native host is missing, the editor shows a microphone error rather than opening Chrome's mic. The relay accepts only Riff's extension ID from signed Google Chrome. Only the running Riff login agent can open the mic. A disconnect, lock, sleep, Mac voice takeover or 15 seconds without messages closes the page microphone. No change to a meeting recorder's automatic meeting settings is needed.

@@ -46,12 +46,14 @@ if (import.meta.main) {
 			const begin = made.at[0] - 180 - ask.length / 16, words = ["Make", "a", "sound", "like", takes[0]].map((text, i) => ({ text, ms: (i < 4 ? begin + i * ask.length / 64 : made.at[0]) + (r() - .5) * 160 }));
 			const t = performance.now(), s = measure(made.pcm, words), ms = performance.now() - t;
 			const found = s?.again?.at ?? [], count = found.length === n, off = found.map((f, i) => f - made.at[i]), base = mid(off);
-			const want = Array.from({ length: n }, (_, i) => i * gap), steps = !!s?.grid && s.grid.steps.every((k, i, a) => Math.abs(k * 15_000 / s.grid!.bpm - want[i] - (i % 2 ? (swing - .5) * 2 * gap : 0)) < gap * .15);
-			const row = { name: `${kind} ${voice} ${gap} ${how}`, count, error: count ? off.map(o => Math.abs(o - base)) : [], bpm: count ? Math.abs((found.at(-1)! - found[0]) / (made.at.at(-1)! - made.at[0]) - 1) * 100 : NaN, steps, ms };
+			const want = Array.from({ length: n }, (_, i) => i * gap), steps = count && !!s?.grid && s.grid.steps.length === n && s.grid.steps.every((k, i) => Math.abs(k * 15_000 / s.grid!.bpm - want[i] - (i % 2 ? (swing - .5) * 2 * gap : 0)) < gap * .15);
+			// Compare pulse rates over complete pairs, so a swung last note doesn't bias the estimate.
+			const last = n - 2, rateError = Math.abs((made.at[last] - made.at[0]) / (found[last] - found[0]) - 1) * 100;
+			const row = { name: `${kind} ${voice} ${gap} ${how}`, count, error: count ? off.map(o => Math.abs(o - base)) : [], bpm: count ? rateError : NaN, steps, ms };
 			rows.push(row); if (trace && (!count || Math.max(...row.error) > 40)) console.log(row.name, "found", found.length, "of", n, found.map((f, i) => Math.round(f - made.at[0])).join(" "), "want", made.at.map(a => Math.round(a - made.at[0])).join(" "));
 		}
 	}
-	const show = (name: string, rs: typeof rows) => { const e = rs.flatMap(r => r.error), b = rs.filter(r => r.count).map(r => r.bpm); console.log(`${name.padEnd(10)} ${rs.filter(r => r.count).length}/${rs.length} counted, hit error median ${mid(e).toFixed(1)} p90 ${mid(e, .9).toFixed(1)} ms, tempo error median ${mid(b).toFixed(2)}% p90 ${mid(b, .9).toFixed(2)}%, on the right steps ${rs.filter(r => r.steps).length}, took ${mid(rs.map(r => r.ms)).toFixed(0)} ms`); };
+	const show = (name: string, rs: typeof rows) => { const e = rs.flatMap(r => r.error), b = rs.filter(r => r.count).map(r => r.bpm); console.log(`${name.padEnd(10)} ${rs.filter(r => r.count).length}/${rs.length} counted, relative hit error median ${mid(e).toFixed(1)} p90 ${mid(e, .9).toFixed(1)} ms, pulse rate error median ${mid(b).toFixed(2)}% p90 ${mid(b, .9).toFixed(2)}%, on the right steps ${rs.filter(r => r.steps).length}, took ${mid(rs.map(r => r.ms)).toFixed(0)} ms`); };
 	for (const how of ["clean", "noisy", "pitched", "swung"]) show(how, rows.filter(r => r.name.endsWith(how)));
 	for (const [kind] of kinds) show(kind, rows.filter(r => r.name.startsWith(kind + " "))); show("all", rows);
 
