@@ -11,7 +11,7 @@ mock.module("../server/vad.ts", () => ({ FRAME: 512, Vad: { create: async () => 
 		const failure = failOnce; failOnce = undefined;
 		if (failure === "hang") return new Promise<number>(() => {});
 		if (failure === "reject") throw Error("detector");
-		return pcm[0] ? 1 : 0;
+		return pcm[0] === 1 ? .08 : pcm[0] ? 1 : 0;
 	}, reset() {},
 }) } }));
 mock.module("../server/pocket.ts", () => ({ RATE: 24000, async *speak() {} }));
@@ -354,10 +354,19 @@ test("sound reports log only the six numeric fields in the current generation", 
 	} finally { log.mockRestore(); a.close(); }
 });
 
-test("a 45-second continuous take is discarded but the next command still works", async () => {
+test("a minute of dictation keeps its first words", async () => {
 	const a = app(scripted({}));
 	a.send({ type: "listen", on: true });
-	a.frames(2300); await Bun.sleep(40);
+	a.frames(3000); a.frames(18, false); await tick();
+	expect(a.inputs.at(-1)?.partial).toBe(false);
+	expect(a.inputs.at(-1)?.audio?.length).toBeGreaterThanOrEqual(60_000 * 16);
+	a.close();
+});
+
+test("a 90-second continuous take is discarded but the next command still works", async () => {
+	const a = app(scripted({}));
+	a.send({ type: "listen", on: true });
+	a.frames(4550); await Bun.sleep(40);
 	const n = a.inputs.length;
 	expect(a.inputs.every(i => i.partial)).toBe(true);
 	a.frames(25); a.frames(18, false); await tick();
@@ -373,9 +382,14 @@ test("an ended session stays silent through new generations until listen, then h
 	a.send({ type: "view", gen: 3, n: 1, front: finder }); a.frames(25); a.frames(18, false); await tick();
 	expect(a.inputs).toHaveLength(0);
 	a.send({ type: "listen", gen: 3, on: true });
-	for (let i = 0; i < 8; i++) { a.frames(500, false); await tick(); }
-	a.frames(25); a.frames(18, false); await tick();
-	expect(a.inputs).toHaveLength(1); a.close();
+	for (let i = 0; i < 12; i++) { a.frames(500, false); await tick(); }
+	// A soft opening after two minutes idle must not trigger by itself or be cut off.
+	const soft = new Uint8Array(new Int16Array(320).fill(1).buffer);
+	for (let i = 0; i < 40; i++) a.mac.receive(soft);
+	await tick(); expect(a.inputs).toHaveLength(0);
+	a.frames(13); a.frames(18, false); await tick();
+	expect(a.inputs).toHaveLength(1);
+	expect(a.inputs[0].audio?.filter(x => x === 1).length).toBe(40 * 320); a.close();
 });
 
 test("generation advance retires a queued plan, history, view, points and audio, not mere pointing", async () => {

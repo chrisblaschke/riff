@@ -3,6 +3,8 @@ import type { Speech } from "../speech.ts";
 import { FRAME, Vad } from "../vad.ts";
 import { guess, PAUSE, PREROLL } from "../guess.ts";
 
+const LIMIT = 90_000 * 16;
+
 export type Take = {
 	audio: Int16Array; complete?: Int16Array; start: number; partial: boolean; endedAt: number;
 	// A dip can start inference, but isn't authority to act. Resumed speech
@@ -16,9 +18,10 @@ export class Mic {
 	#vad?: Promise<Vad>;
 	#ear?: ReturnType<typeof hear>;
 	#release?: () => void;
-	#pcm = new Int16Array(60_000 * 16);
+	#pcm = new Int16Array(LIMIT + 15_000 * 16); // room for a 10 s trim and incoming audio
 	#origin = 0; #end = 0; #fed = 0; #busy = false;
 	#loud = 0; #quiet = 0; #start = 0; #voice = -Infinity; #speaking = false;
+	#soft = 0; #lastSoft = -Infinity;
 	#last?: { final: boolean; upTo: number; abort: AbortController; finish: () => void };
 	#off = false; #progress = 0;
 	constructor(private speech: Speech, /** He started talking, this many ms after he last stopped, or Infinity if it can't join what he said before. Whether it does. */ private onset: (gap: number) => boolean, private take: (t: Take) => void,
@@ -85,17 +88,28 @@ export class Mic {
 			if (this.#quiet >= 4 * FRAME && this.speech.held) this.speech.go();
 		}
 		if (!this.#speaking) {
+			// A quiet first word can take a second to become unmistakable speech.
+			// Remember where it may have begun, but never let that start a turn.
+			if (this.speech.echo) this.#lastSoft = -Infinity;
+			else if (level && p >= .01) {
+				if (at - this.#lastSoft > PREROLL) this.#soft = at - FRAME;
+				this.#lastSoft = at;
+			}
 			if (this.#loud >= 2 * FRAME) this.speech.hold();
 			if (this.#loud < 3 * FRAME || !this.speech.person(level)) return;
 			this.#speaking = true;
-			if (!this.onset(at - this.#start > 44000 * 16 ? Infinity : (at - this.#voice) / 16)) {
-				this.#start = Math.max(this.#origin, this.#voice, at - this.#loud - PREROLL);
+			if (!this.onset(at - this.#start > LIMIT - 1000 * 16 ? Infinity : (at - this.#voice) / 16)) {
+				const first = at - this.#loud;
+				const soft = at - this.#lastSoft <= PREROLL && this.#soft < first - 3 * FRAME;
+				const from = soft ? Math.max(first - 1200 * 16, this.#soft) : first;
+				this.#start = Math.max(this.#origin, this.#voice, from - PREROLL);
 				this.#ear?.close();
 				this.#ear = hear(this.#start, h => this.onWords?.(h), this.names);
 			}
+			this.#lastSoft = -Infinity;
 		}
 		if (loud) this.#voice = at;
-		const next = guess(p, this.#quiet, at, this.#start, this.#last);
+		const next = guess(p, this.#quiet, at, this.#start, this.#last, undefined, LIMIT);
 		if (next === "limit") return this.fail("limit"); // never commit a cut-off command
 		const dip = next === "dip" && !this.#last?.final;
 		if (!dip && !this.#last?.final) this.#ear?.push(this.#pcm, this.#origin, at);
