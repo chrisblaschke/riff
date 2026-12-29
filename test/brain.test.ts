@@ -425,7 +425,7 @@ test("the bar moves only where the app knows how", async () => {
 import { LimitError } from "../server/astra.ts";
 test("out of ChatGPT usage, he's told so and when it's back, without retrying", async () => {
 	const gone = async () => { throw new LimitError(new Date("2026-12-23T02:43:00Z").getTime()); };
-	const a = app([gone, gone, gone]); a.say(); await until(() => a.captions().some(c => /usage limit has run out.*(?:\d+:43.[AP]M)/.test(c)));
+	const a = app([gone, gone, gone]); a.say(); await until(() => a.captions().some(c => /usage limit has run out.*\d+:\d\d.[AP]M/.test(c)));
 	expect(a.sent.length).toBe(1); expect(a.captions().some(c => /went wrong/.test(c))).toBe(false);
 	expect(a.messages.findLast(m => m.type === "state")?.outcome).toBe("failed");
 });

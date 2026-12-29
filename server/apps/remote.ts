@@ -37,7 +37,8 @@ export class Remote {
 		const html = await this.pull(this.page), at = `${this.base}/${this.page}`;
 		const links = [...html.matchAll(/<link\b[^>]*>/gi)].filter(m => /\brel=["']?stylesheet/i.test(m[0])).flatMap(m => /\bhref=["']?([^"'\s>]+)/i.exec(m[0])?.[1] ?? []);
 		await Promise.all(links.slice(0, 12).map(async href => {
-			const u = URL.parse(href, at), file = u?.origin === new URL(this.base).origin ? decodeURIComponent(u.pathname).slice(1) : "";
+			const u = URL.parse(href, at); let file = "";
+			if (u?.origin === new URL(this.base).origin) try { file = decodeURIComponent(u.pathname).slice(1); } catch { return; }
 			if (extname(file) === ".css" && !file.split("/").some(p => !p || p.startsWith("."))) await this.pull(file).catch(() => {});
 		}));
 	}

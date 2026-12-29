@@ -8,6 +8,10 @@ export async function owner(req: Request, peerPort: number | undefined, serverPo
 	const tail = req.headers.get("tailscale-user-login");
 	if (tail && tail !== login) return false;
 	if (!tail && (req.headers.has("x-forwarded-for") || !/^(localhost|127\.0\.0\.1)(:\d+)?$/.test(req.headers.get("host") ?? ""))) return false;
+	return peer(!!tail, peerPort, serverPort);
+}
+/** Who's at the other end: us, or tailscaled when it says who it's for. */
+export async function peer(tail: boolean, peerPort: number | undefined, serverPort: number) {
 	if (process.platform !== "linux") return true;
 	if (!peerPort) return false;
 	for (const table of ["tcp", "tcp6"]) {
@@ -15,7 +19,7 @@ export async function owner(req: Request, peerPort: number | undefined, serverPo
 		for (const row of rows.split("\n")) {
 			const cols = row.trim().split(/\s+/);
 			if (cols[3] !== "01" || parseInt(cols[1].split(":")[1], 16) !== peerPort || parseInt(cols[2].split(":")[1], 16) !== serverPort) continue;
-			return Number(cols[7]) === process.getuid!() || (!!tail && cols[7] === "0");
+			return Number(cols[7]) === process.getuid!() || (tail && cols[7] === "0");
 		}
 	}
 	return false;

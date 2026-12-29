@@ -236,7 +236,7 @@ export class LiveSession {
 	async #edit(c: Call, change: string, target: string): Promise<Done> {
 		const tab = await this.#page(c);
 		if (typeof tab === "string") return fail(tab);
-		const now = Date.now(), trail = tab.pointing(now - 8000, now).split("\n").filter(Boolean);
+		const now = performance.now(), trail = tab.pointing(now - 8000, now).split("\n").filter(Boolean);
 		const pointer = [trail.length && `NOW over ${trail.at(-1)!.replace(/^.*? over (?=@)/, "")}`, trail.length > 1 && `BEFORE, oldest first: ${trail.slice(0, -1).join("; ")}`,
 			target && `The assistant that heard them says they mean: ${target}`].filter(Boolean).join("\n").slice(0, 3000);
 		const record: Edit = { id: c.id, tab, at: page(c.front)!, open: true };

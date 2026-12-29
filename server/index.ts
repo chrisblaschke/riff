@@ -18,7 +18,7 @@ import { address, destination, Hovers, websiteIntent, whole, type Tab, type Webs
 import { warmSpeaker } from "./mac/speaker.ts";
 import { listening } from "./ears/index.ts";
 import { warmShortcuts } from "./mac/shortcuts.ts";
-import { owner, agentRequest } from "./t3/http.ts";
+import { owner, peer, agentRequest } from "./t3/http.ts";
 import { macRequest } from "./mac/helper.ts";
 import { toHtml, withMedia } from "./doc.ts";
 import { forWeb } from "./media.ts";
@@ -336,6 +336,8 @@ const server = Bun.serve<Client>({
 			if (url.pathname === "/media") { server.timeout(req, 180); return addMedia(req, url); }
 			if (url.pathname === "/mac-agent") { server.timeout(req, 250); return macRequest(req, mac?.session.helper); }
 		}
+		// Another account on this machine doesn't get his projects either.
+		if (/^\/(?:projects$|sites$|export$|preview\/)/.test(url.pathname) && !await peer(req.headers.has("tailscale-user-login"), server.requestIP(req)?.port, server.port!)) return new Response("Owner only", { status: 403 });
 		if (url.pathname === "/chat" || url.pathname === "/chat.json") {
 			if (!await owner(req, server.requestIP(req)?.port, server.port!, USERS[0] ?? "")) return new Response("Owner only", { status: 403 });
 			if (url.pathname === "/chat") return page(Bun.file(root + "/client/chat.html"), "text/html", "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'");
