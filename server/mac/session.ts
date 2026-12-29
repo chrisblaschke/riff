@@ -1415,7 +1415,8 @@ export class MacSession {
 			/** The brain is about to do something, unless he's already being taken there. His pick of a thread sends what he said first, so nothing overtakes that. */
 			const mayAct = async () => { if (finding && !first) await (chosen && which?.send ? finding : Promise.race([finding, Bun.sleep(80)])); if (!claim("brain")) throw new DOMException("already going there", "AbortError"); };
 			// The app he's working in, step by step, as one call can arrive in pieces.
-			let noted: { quick: boolean } | undefined; // notes this request has written
+			let noted: { quick: boolean } | undefined; // notes this request has written, and not taken down
+			let touring = false, wrote = 0; // more notes would go on from the last ones, and how many this call has written
 			let app = "", play: { mic: Mic; after: number } | undefined, listened = false;
 			const tools: Tools = {
 				...(music && { playback: async (_, abort) => {
@@ -1475,7 +1476,7 @@ export class MacSession {
 					const before = shown;
 					if (noted) { await control.finishNotes(noted.quick, abort); noted = undefined; }
 					else if (this.#marked) control.clearDrawings();
-					this.#marked = false;
+					this.#marked = touring = false;
 					const result = await control.run(steps, abort, false, shown, input.points).catch(() => "lost" as const), log = JSON.stringify(this.#log).slice(0, 2500);
 					abort.throwIfAborted();
 					if (result === "done") for (const s of steps) if (!navigation.has(s.act) || s.act === "open") brain.lately("did", [s.act, label(s.on, before) ?? s.what ?? (s.path as string[] | undefined)?.join(" > ") ?? s.keys, "in", s.app ?? shown?.front?.window?.app].filter(Boolean).join(" "));
@@ -1508,15 +1509,19 @@ export class MacSession {
 				draw: async ({ shapes, explain, visual, notes, quick }, abort, part) => {
 					const no = await spoken("seen", "draw"); if (no) return no;
 					if (Array.isArray(notes)) {
-						if (part === "end" && !notes.length) { if (noted && quick === true) noted.quick = true; return noted ? { out: "" } : { failed: true, out: "None of them were written." }; }
+						if (part === "end" && !notes.length) { const n = wrote; wrote = 0; return n ? { out: "" } : { failed: true, out: "None of them were written." }; }
 						const good = notes.filter(n => typeof n?.on === "string" && /^k\d+$/.test(n.on) && typeof n.text === "string" && n.text.trim());
-						if (!good.length) return { failed: !part, out: 'Not written. Each note is {"on":"k12","text":"what it does"}, with a real control id.' };
-						const r = await control.note(good.map(n => ({ shape: "text", on: n.on, text: n.text.trim().slice(0, 120), ...n.color && { color: String(n.color) } })), quick === true, this.#marked && !noted, abort);
+						if (!good.length) { const n = wrote; if (part !== "more") wrote = 0; return { failed: part !== "more" && !n, out: 'Not written. Each note is {"on":"k12","text":"what it does"}, with a real control id.' }; }
+						const r = await control.note(good.map(n => ({ shape: "text", on: n.on, text: n.text.trim().slice(0, 120), ...n.color && { color: String(n.color) } })), quick === true, !touring, abort);
+						touring = true;
 						if (r.error === "Stopped.") return cancelResult("He stopped it. Don't go on unless he asks again.");
-						if (r.drawn) noted = { quick: quick === true };
+						const off = /in front|page moved/.test(r.error ?? ""), n = wrote += r.drawn;
+						if (part !== "more" || off) wrote = 0;
+						if (/page moved/.test(r.error ?? "")) { noted = undefined; touring = false; }
+						else if (r.drawn) noted = { quick: quick === true };
 						this.#marked ||= r.drawn > 0;
 						// One that couldn't be placed is no reason to stop writing the rest. Another window in front, or him scrolling away, is.
-						return { out: r.error ? `Wrote ${r.drawn} of ${notes.length}. ${r.error}` : part ? "" : "Written.", failed: part ? /in front|page moved/.test(r.error ?? "") : !r.drawn };
+						return { out: r.error ? `Wrote ${r.drawn} of ${notes.length}. ${r.error}${/page moved/.test(r.error) ? " If he scrolled away, leave it where he put it." : ""}` : part ? "" : "Written.", failed: off || part !== "more" && !n };
 					}
 					if (!Array.isArray(shapes) || !shapes.length || shapes.some(m => !m || typeof m.shape !== "string")) return { failed: true, out: "Give a shape and its target." };
 					const caption = typeof explain === "string" ? explain.trim().slice(0, 160) : "";
@@ -1542,7 +1547,7 @@ export class MacSession {
 					if (caption && !guide && shapes[0].on) shapes = [...shapes, { shape: "text", on: shapes[0].on, text: caption }];
 					if (noted) { await control.finishNotes(noted.quick, abort); noted = undefined; }
 					else if (this.#marked) control.clearDrawings();
-					this.#marked = false;
+					this.#marked = touring = false;
 					const why = await control.draw(shapes, abort);
 					if (why) return { failed: true, out: "Not drawn: " + why };
 					this.#marked = true;

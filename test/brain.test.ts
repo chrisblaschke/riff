@@ -556,7 +556,7 @@ test("notes go on the page as they're written, and are read before the next step
 	await until(() => a.batches.length === 1);
 	const sent = a.messages.map(m => m.call).filter(c => /^(?:note|clear|do)$/.test(c?.message));
 	expect(sent.map(c => c.message).slice(-3)).toEqual(["note", "clear", "do"]);
-	expect(sent.at(-3)).toEqual({ message: "note", quick: true, marks: [{ shape: "text", on: "k1", text: "Keeps your work" }, { shape: "text", on: "k2", text: "Goes on" }] });
+	expect(sent.at(-3)).toEqual({ message: "note", quick: true, fresh: true, marks: [{ shape: "text", on: "k1", text: "Keeps your work" }, { shape: "text", on: "k2", text: "Goes on" }] });
 	expect(sent.at(-2)).toEqual({ message: "clear", read: true, quick: true });
 	a.mac.close();
 });

@@ -185,7 +185,7 @@ final class Control: @unchecked Sendable {
         case "note":
             if Overlay.shared.isAsking { throw Refusal("The user is being asked to approve something. Nothing can be drawn until he answers.") }
             guard caller == .riff else { throw Refusal("The test tool can't draw.") }
-            if m.fresh == true { guiding.change { $0 += 1 }; Overlay.shared.clear() }
+            if m.fresh == true { tour.value = (guiding.changed { $0 += 1 }, 0); Overlay.shared.clear() }
             return try note(m.marks ?? [], quick: m.quick == true, stops)
         case "clear":
             if m.read == true, !finishReading(quick: m.quick == true, guiding.value, stops) { return ["cleared": true] }
@@ -267,10 +267,15 @@ final class Control: @unchecked Sendable {
         }
         return false
     }
+    /// Notes come over several calls. This is what `guiding` was after the last one, and how many in a row were behind another window.
+    /// If `guiding` has moved on since, he scrolled away or took them down, and going on would pull the page back from him.
+    private let tour = Locked((mine: 0, hidden: 0))
     /// Writes each note beside its subject. One about something scrolled out of view waits until he has read the others, then goes there.
     private func note(_ marks: [Mark], quick: Bool, _ stops: Int) throws -> [String: Any] {
         guard !marks.isEmpty else { throw Refusal("Say what the notes are about.") }
-        var wrong: [String] = [], picture: Picture?, blank: Blank?, drawn = 0, moved = false, mine = guiding.value, hidden = 0
+        var wrong: [String] = [], picture: Picture?, blank: Blank?, drawn = 0, moved = false, (mine, hidden) = tour.value
+        guard guiding.value == mine else { return ["drawn": 0, "error": "The page moved, so the notes came down."] }
+        defer { tour.value = (mine, hidden) }
         for mark in marks {
             guard case .id(let id)? = mark.on, let text = mark.text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { wrong.append("A note needs a control id and its words."); continue }
             guard let record = reader.registry[id] else { wrong.append("\(id) is gone."); continue }

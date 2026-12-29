@@ -129,7 +129,7 @@ export class Control {
 		const r = await this.#call({ message: "draw", marks, seconds: steps ? 30 : 10 }, signal);
 		return r.drawn === marks.length ? undefined : String(r.error ?? "The Mac couldn't draw it.").slice(0, 300);
 	}
-	/** Words written beside things, in the page's empty space. A note about something out of view scrolls there once he has read the others. `fresh` takes down what was up. */
+	/** Words written beside things, in the page's empty space. A note about something out of view scrolls there once he has read the others. `fresh` starts over: it takes down what was up. Without it they go on from the last ones, unless he has scrolled away. */
 	async note(marks: object[], quick: boolean, fresh: boolean, signal: AbortSignal): Promise<{ drawn: number; error?: string }> {
 		const r = await this.#call({ message: "note", marks, quick, ...fresh && { fresh } }, signal, 60_000);
 		return { drawn: Number(r.drawn) || 0, ...r.error && { error: String(r.error).slice(0, 600) } };

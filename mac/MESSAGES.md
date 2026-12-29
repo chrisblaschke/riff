@@ -172,7 +172,7 @@ Draws over any app, on any display. Clicks pass through.
 Shapes: `point` (moves Riff's cursor there without clicking), `circle`, `box`, `underline`, `arrow`, `path`, `text`. `on` and `from` take an ID or a picture spot. `path` takes `"points":[[10,20],[30,40]]`, in `picture` if given, otherwise on screen. `color` is a name or `#RRGGBB`; `width` is 1 to 20. Without `seconds`, drawings stay until cleared.
 
 ## note
-Writes a few words beside each thing, in the empty space of its window, one after another. Riff picks the place from a picture and draws the line. If something is scrolled out of view, it waits until he has read the notes already there, takes them down, scrolls there and goes on. Notes come down when what they're about moves. `quick` gives less time to read.
+Writes a few words beside each thing, in the empty space of its window, one after another. Riff picks the place from a picture and draws the line. If something is scrolled out of view, it waits until he has read the notes already there, takes them down, scrolls there and goes on. Notes come down when what they're about moves. `quick` gives less time to read. `fresh` starts over. Without it they go on from the last call, unless he has scrolled away since.
 ```json
 {"message":"note","quick":true,"marks":[{"shape":"text","on":"k12","text":"Ask in plain English"},{"shape":"text","on":"k30","text":"Rain adds 12 minutes"}]}
 {"drawn":2,"ms":31}
