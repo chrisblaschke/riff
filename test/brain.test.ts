@@ -58,15 +58,20 @@ test("a corrected vocal cue replaces a text plan; only a sound follow-up gets th
 	let words = "Add a layer";
 	const local = spyOn(ears, "hear").mockImplementation(() => ({ close() {}, push: (_, __, ___, dip) => dip && Promise.resolve({ text: words, words: [{ text: words, ms: 0 }], final: true }) }));
 	const burst = { act: "burst", on: "k1", grid: [8, 1], rows: { 0: "x." }, what: "Four accents" };
-	const a = app([async () => { await Bun.sleep(80); return [call("mac", { steps: [click] })]; }, [call("mac", { steps: [burst], last: true })], "Set.", "OK", "OK"], { heard: [words, ...Array(4).fill("bop")].join(" ") });
+	const heard = Promise.withResolvers<string>();
+	const a = app([[call("ask", { question: "Which layer?" })], [call("mac", { steps: [burst], last: true })], [call("mac", { steps: [click], last: true })], "OK", "OK"], { heard: heard.promise });
 	const recordings = (n: number) => a.sent[n].at(-1).content.filter((p: any) => p.type === "input_audio");
 	try {
 		for (let i = 0; i < 64; i++) {
 			const pcm = Int16Array.from({ length: 320 }, (_, j) => i % 16 < 10 ? 1 + 9000 * Math.cos(j * Math.PI / 40) : 1);
 			a.mac.receive(new Uint8Array(pcm.buffer));
 		}
-		a.frames(35, false); await until(() => a.captions().some(t => t.includes("heard it play back")));
-		expect(a.batches).toHaveLength(1); expect(recordings(0)).toHaveLength(0); expect(recordings(1)).toHaveLength(1);
+		a.frames(35, false); await until(() => a.messages.some(m => m.type === "question" && m.question === "Which layer?"));
+		heard.resolve([words, ...Array(4).fill("bop")].join(" "));
+		await until(() => a.captions().some(t => t.includes("heard it play back")));
+		expect(a.messages.findLast(m => m.type === "question")?.id).toBe(0);
+		expect(a.batches.map(batch => batch[0].act)).toEqual(["burst", "click"]);
+		expect(recordings(0)).toHaveLength(0); expect(recordings(1)).toHaveLength(1);
 		expect(JSON.stringify(a.sent[1])).toContain("MEASURED");
 		expect(a.outs().join()).toContain("Burst sent, not verified");
 		expect(JSON.stringify(a.sent[2].at(-1))).toContain("SCREEN");

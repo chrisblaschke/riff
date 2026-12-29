@@ -38,10 +38,12 @@ function repeated(words: string[]) {
 /** No file tool on a plain imitation. Only offer it on an explicit request for a sample. */
 export const sampling = (text: string) => /\b(?:(?:chop|sample|use|loop|cut|save|record) (?:up )?(?:my|this) (?:voice|vocal|word|phrase)|(?:chop|sample) me)\b/i.test(text) && !/\b(?:don['’]?t|do not|never|without|no) (?:\w+ ){0,3}(?:chop|sampl|record|use|save|loop|cut)/i.test(text);
 const plainTalk = /\b(?:(?:this|that|it) sounds like (?:a|an|the|you|we|they|he|she|i)\b|(?:^|[.!?] )(?:\w+[, ]+)?sounds like (?:an?|the|it|that|this|you|we|they|he|she|i|so|some\w+|no\w*)\b|what (?:do|does|did) .{1,40} sound like\b)/i;
+// A destination can come between "sound" and "that's like". Not "I don't like it".
+const COMPARISON = /\b(?:sound|beat|rhythm|melody)\b[^.!?]{0,50}\bthat(?:['’]s| is) like\b/i;
 /** He's about to make one: what he has said so far stops right where the sound would come. */
 export const cued = (text: string) => {
-	const last = text.trim().split(/\s+/).slice(-12).join(" "), m = SURE.exec(last);
-	return !plainTalk.test(last) && (!!m && last.slice(m.index + m[0].length).split(/\s+/).filter(Boolean).length < 2 || /\b(?:sound|beat|rhythm|melody)\b.{0,50}\blike\W*$/i.test(last));
+	const last = text.trim().split(/\s+/).slice(-12).join(" "), m = SURE.exec(last) ?? COMPARISON.exec(last);
+	return !!m && !plainTalk.test(last) && last.slice(m.index + m[0].length).split(/\s+/).filter(Boolean).length < 2;
 };
 /** Only alongside a recent vocal example in this same window. */
 export const revising = (words: string) => /^\W*(?:(?:no|actually|make (?:it|that|them)|a little|a bit)[, ]+)*(?:(?:shorter|longer|faster|slower|softer|louder|quieter|higher|lower|brighter|darker|punchier|closer together|further apart)\W*$|(?:more like|it (?:should|needs to) (?:be|go|sound))\b)/i.test(words);
@@ -51,7 +53,7 @@ export function sounding(text: string): boolean | "maybe" {
 	const words = text.split(/[\s,.…!?;:]+|(?<=\p{L})[-–—]+(?=\p{L})/u).map(bare).filter(Boolean), run = repeated(words), odd = words.filter(w => NOISE.test(w) && !DOUBLED.test(w)).length;
 	const own = words.slice(run.at, run.at + run.size), chant = run.n >= 3 && !own.every(w => DOUBLED.test(w)), noise = run.n >= 2 && own.every(w => NOISE.test(w));
 	if (sampling(text) && /\b(?:my voice|me|like this|this word|this phrase)\b/i.test(text)) return true;
-	const cue = SURE.test(text) || /\b(?:sound|beat|rhythm|melody)\b.{0,50}\blike\b/i.test(text);
+	const cue = SURE.test(text) || COMPARISON.test(text);
 	if (chant || noise && (run.n > 2 || cue || MAYBE.test(text)) || cue && (odd > 0 || run.n > 1)) return true;
 	// "A sound like" with nothing legible after it: what he did there wasn't words.
 	if (cue && /\b(?:like(?: this| that| so)?|goes|speed|tempo|rhythm|timing|pace|groove|melody|tune|box(?:ing)?|chops?|humming|hum|singing|sing|it|this|go)\W*$/i.test(text)) return true;

@@ -147,8 +147,9 @@ extension Hands {
         // A covered page may not be drawn at all, but still says what changed.
         let changes = same.count == sent.count ? baseline.flatMap { b in reader.read(window, milliseconds: 200)?.changes(since: b, tell: reader.registry.tell) } ?? [] : []
         out.changed = ["\(sent.count - same.count) of \(sent.count) sent strokes show pixel changes, not proof of placement"] + (same.isEmpty || same.count == sent.count ? [] : ["unconfirmed at " + same.prefix(16).map { "[\(hits[$0].map { String(format: "%g", $0) }.joined(separator: ","))]" }.joined(separator: " ") + (same.count > 16 ? " and \(same.count - 16) more" : "")]) + changes.prefix(12)
-        // A few that look the same are listed for a second look. Only when most do is it in doubt whether it worked at all.
-        if same.count * 2 <= sent.count || !changes.isEmpty { out.status = "done" } else { out.status = "couldn't confirm"; out.why = "Sent all inputs, but couldn't verify every spot. Check the result before continuing." }
+        // "done" acknowledges dispatch. The server reads the grid back before claiming placement.
+        if same.count < sent.count || !changes.isEmpty { out.status = "done" }
+        else { out.status = "couldn't confirm"; out.why = "Sent all inputs, but no change was visible." }
     }
 
     // MARK: Keys

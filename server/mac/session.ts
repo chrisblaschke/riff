@@ -1798,7 +1798,7 @@ export class MacSession {
 				if (tookBack.test(now.heard ?? now.typed ?? "")) return this.#state("idle");
 				if (foreign()) return unwait();
 				turn.waiting = true; this.#send({ type: "state", state: "hearing", doing: "" });
-				setTimeout(() => { if (mine() && turn.waiting && !this.#mic?.speaking) { dropped("I was waiting for the rest. Say it again?"); this.#hush(turn); this.#state("idle"); } }, 12_000);
+				setTimeout(() => { if (!retrySound && mine() && turn.waiting && !this.#mic?.speaking) { dropped("I was waiting for the rest. Say it again?"); this.#hush(turn); this.#state("idle"); } }, 12_000);
 				return;
 			}
 			if (r.ask) void this.#speech.ask(r.ask.question, r.ask.options, { signal: turn.abort.signal });
@@ -1849,8 +1849,13 @@ export class MacSession {
 				if (retrySound && !touched && said!.id) brain.disown(said!, false);
 				if (said!.id) brain.save(said!);
 				if (!retrySound || !mine() || cancelled) return;
+				// The text plan may already be speaking, asking or waiting for more.
+				turn.waiting = false;
+				this.#speech.interrupt();
+				if (this.#speech.open) this.#speech.close(this.#speech.open);
+				this.#speech.resume();
 				if (unsure.length) { this.#say("I couldn’t confirm the last edit, so I stopped. I haven’t heard it play back."); return this.#state("idle"); }
-				turn.waiting = false; this.#thinking = true;
+				this.#thinking = true;
 				void this.#think(turn, input, t, undefined, own, retrySound);
 			});
 		}
