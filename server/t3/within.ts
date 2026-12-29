@@ -22,24 +22,27 @@ type Kept = { thread?: any; items: Map<number, Item>; top: number; most: number;
 const kept = new Map<string, Kept>(), THREADS = 40;
 function keep(at: At): Kept {
 	const id = `${at.environmentId ?? ""}/${at.threadId}`, k = kept.get(id) ?? { items: new Map(), top: 0, most: 0, at: 0, kids: [] };
-	kept.delete(id); kept.set(id, k); for (const old of kept.keys()) { if (kept.size <= THREADS) break; kept.delete(old); }
+	kept.delete(id); kept.set(id, k); for (const old of kept.keys()) { if (kept.size <= THREADS) break; kept.get(old)!.reading?.stop.abort(); kept.delete(old); }
 	return k;
 }
 const live = (s?: string) => !/^(?:completed|failed|cancelled|interrupted)$/.test(s ?? "");
 /** The opening, and the newest items. Pages overlap when items are short, so each position counts once. */
 async function load(call: Call, at: At, most: number, long: number, signal: AbortSignal) {
 	const k = keep(at); k.at = 0; const read = (more: object) => call("t3_thread_read", { ...at, view: "activity", limit: STEP, runLimit: 1, maxCharsPerItem: long, ...more }, signal);
-	const take = (p: any) => { for (const i of p?.items ?? []) k.items.set(i.position, i); };
+	const take = (p: any) => { for (const i of p?.items ?? []) { k.items.set(i.position, i); stale.delete(i.position); } };
 	// The last few, and any still going when they were read, may say more by now.
-	for (const [p, i] of k.items) if (p > k.top - 4 || i.status && live(i.status)) k.items.delete(p);
-	const opening = k.items.has(0) ? undefined : read({ afterPosition: -1, limit: 4 }).then(take, () => {});
+	// They stay until then: old words are better than none if T3 is slow.
+	const stale = new Set<number>(); for (const [p, i] of k.items) if (p > k.top - 4 || i.status && live(i.status)) stale.add(p);
+	const have = (p: number) => k.items.has(p) && !stale.has(p);
+	const opening = have(0) && ![1, 2, 3].some(p => stale.has(p)) ? undefined : read({ afterPosition: -1, limit: 4 }).then(take, () => {});
 	const first = await read({}); take(first); k.thread = first.thread; k.top = Math.max(first.earlierPosition ?? 0, ...first.items.map((i: Item) => i.position)); k.most = most;
+	for (const p of k.items.keys()) if (p > k.top || p > 3 && p < k.top - most - 8) k.items.delete(p); // rolled back since, or too old by now
 	const todo: number[] = []; for (let p = first.earlierPosition ?? 0; p > 0 && todo.length * STEP < most; p -= STEP) todo.push(p);
 	await Promise.all([opening, ...Array.from({ length: AT_ONCE }, async () => {
 		for (let p; !signal.aborted && (p = todo.shift()) !== undefined;) {
 			// A page of very long items comes back short, so ask again for the rest of it.
 			for (let before = p, n = 0; before > p - STEP && before > 0 && n < STEP && !signal.aborted; n++) {
-				if (k.items.has(before - 1)) { before--; n--; continue; }
+				if (have(before - 1)) { before--; n--; continue; }
 				const page = await read({ beforePosition: before }).catch(() => undefined); if (!page?.items.length) break;
 				take(page); before = page.items[0].position;
 			}
@@ -74,20 +77,26 @@ function inLine(call: Call, signal: AbortSignal): Call {
 /** Reads a thread and its helpers, or what's new in them. Undefined when that was only just done. */
 function reading(from: Call, at: At) {
 	const k = keep(at); if (k.reading && !k.reading.stop.signal.aborted) return k.reading; if (k.at && performance.now() - k.at < 1500) return;
-	const stop = new AbortController(), { signal } = stop, call = inLine(from, signal);
+	const stop = new AbortController(), late = setTimeout(() => stop.abort(), 20_000), { signal } = stop, call = inLine(from, signal);
 	const r = k.reading = { stop, users: 0, ahead: false, done: (async () => {
-		await load(call, at, MOST, 8000, signal);
+		await load(call, at, MOST, 8000, signal); k.at = 0; // not done until its helpers are
 		// A delegated helper's thread has the id of its step here. Another's is asked for by title, as T3 lists only some 25 threads at a time, whatever the limit.
 		const steps = [...new Map(inOrder(k).filter(i => i.type === "subagent").reverse().map(i => [i.subagentId ?? i.title, i])).values()].slice(0, HELPERS);
 		const ids = await Promise.all(steps.map(async i => i.subagentId?.startsWith("node:delegated-task:") ? [i.subagentId.replace("node", "thread")] : !i.title ? [] :
 			call("t3_thread_list", { ...at.environmentId && { environmentId: at.environmentId }, allProjects: true, includeSubagents: true, titleContains: i.title, limit: 20 }).then(r => (r.threads as any[]).filter(t => t.parentThreadId === at.threadId).map(t => t.threadId as string), () => [])));
 		k.kids = [...new Set(ids.flat())].slice(0, HELPERS);
 		await Promise.all(k.kids.map(threadId => { const kid = keep({ ...at, threadId }); if (!kid.at || live(kid.thread?.status) || performance.now() - kid.at > 60_000) return load(call, { ...at, threadId }, STEP * 5, 5000, signal).catch(() => {}); }));
-	})().finally(() => { if (k.reading === r) k.reading = undefined; }) };
+		if (!signal.aborted) k.at = performance.now();
+	})().finally(() => { clearTimeout(late); if (k.reading === r) k.reading = undefined; }) };
 	r.done.catch(() => {}); return r;
 }
 /** Started while he's still talking, so it's there by the time it's asked for. It isn't stopped with that request, as whatever he asks next has use for it. */
-export function readAhead(call: Call, at: At) { const r = reading(call, at); if (r) r.ahead = true; }
+let ahead: ReturnType<typeof reading>;
+export function readAhead(call: Call, at: At) {
+	const r = reading(call, at); if (!r || r === ahead) return;
+	if (ahead) { ahead.ahead = false; if (!ahead.users) ahead.stop.abort(); } // he has moved on to another thread
+	ahead = r; r.ahead = true;
+}
 /** Without a query: what it was asked, and where it got to. */
 export async function within(call: Call, at: At, query: string, signal: AbortSignal, ms = 2800) {
 	const k = keep(at), r = reading(call, at);

@@ -133,7 +133,7 @@ async function pull({ host, env, theirs: away }: typeof hosts[0]) {
 		for (const t of page.threads) {
 			const m = /\/(?:v2|threads)\/([^/]+)\//.exec(t.link ?? ""), e = m ? decodeURIComponent(m[1]) : env; if (!e || t.parentThreadId) continue;
 			const id = key(e, t.threadId), old = list.get(id), at = Date.parse(t.updatedAt), created = Date.parse(t.createdAt) || undefined; seen.add(id);
-			if (!old || old.at !== at || old.created !== created || old.title !== t.title || old.status !== t.status || old.projectId !== t.projectId || old.settled !== t.settled || old.archived !== t.archived) { list.set(id, { ...old, env: e, host, id: t.threadId, title: t.title, project: names.get(t.projectId) ?? old?.project ?? "", projectId: t.projectId, settled: t.settled, archived: t.archived, at, created, status: t.status, by: isHis(t) ? undefined : t.startedBy.displayName || "someone else", person: person(t.startedBy), ...(t.group && { group: t.group.name }) }); if (!away) stale = saved = true; }
+			if (!old || old.at !== at || old.created !== created || old.title !== t.title || old.status !== t.status || old.projectId !== t.projectId || old.settled !== t.settled || old.archived !== t.archived) { list.set(id, { ...old, env: e, host, id: t.threadId, title: t.title, project: names.get(t.projectId) ?? old?.project ?? "", projectId: t.projectId, settled: t.settled, archived: t.archived, at, created, status: t.status, by: (away ? isOwner(t.startedBy?.personId) : isHis(t)) ? undefined : t.startedBy?.displayName || "someone else", person: person(t.startedBy), ...(t.group && { group: t.group.name }) }); if (!away) stale = saved = true; }
 		}
 		if (!(page.nextCursor > cursor) || !whole && had.length) break;
 		cursor = page.nextCursor;

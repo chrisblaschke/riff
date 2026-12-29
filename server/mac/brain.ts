@@ -280,7 +280,7 @@ export class Brain {
 	/** What Riff asked, if its last words were a question to him. */
 	/** What he had asked for when he was given the choice he just clicked. The click alone would tell T3 nothing. */
 	clickedFor(now: Turn): string | undefined {
-		const t = this.turns.findLast(t => t !== now && !t.theirs && !t.clicked && (t.heard || t.typed) && t.items.some(x => x.name === "ask")), q = t && JSON.parse(t.items.findLast(x => x.name === "ask").arguments);
+		const last = this.turns.findLast(t => t !== now && !t.theirs), t = last && (last.heard || last.typed) && !last.clicked && last.items.some(x => x.name === "ask") ? last : undefined, q = t && JSON.parse(t.items.findLast(x => x.name === "ask").arguments);
 		return t && `${t.typed ?? t.heard}\n(Riff then asked: ${JSON.stringify(q.question)} He clicked ${JSON.stringify(q.options?.[Number(now.typed?.match(/\d+/)?.[0]) - 1] ?? now.typed)}.)`;
 	}
 	get asking() { return this.askedBefore(); }

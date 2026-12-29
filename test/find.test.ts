@@ -3,7 +3,8 @@ import { expect, test } from "bun:test";
 import { discussion, goTo, load, type Row } from "../server/mac/places.ts";
 import { Worker } from "../server/mac/worker.ts";
 import { T3App } from "../server/t3/app.ts";
-import { findThreads } from "../server/t3/find.ts";
+import { findThreads, pastWork } from "../server/t3/find.ts";
+import { remembers } from "../server/memory.ts";
 import { readAhead, within } from "../server/t3/within.ts";
 
 const signal = new AbortController().signal, DAY = 86_400_000, now = Date.now(), rik = { id: "rik", name: "Rik Marlow" };
@@ -80,4 +81,10 @@ test("giving up on a slow thread stops its reads and starts no more, but not wha
 	};
 	expect(await go("slow1", false)).toEqual({ helpers: 5, stopped: 5 }); // the two still in line never start
 	expect((await go("slow2", true)).helpers).toBeGreaterThanOrEqual(7);
+});
+test("a question about past work is only looked up ahead when it's whole, and a capital isn't a project by itself", () => {
+	const of = (s: string) => pastWork(s)?.find(x => x.name === "memory")?.args as any;
+	for (const s of ["Why did we", "Do you remember", "Why did we pick the", "Why did we pick that glaze, never mind"]) expect([s, pastWork(s)]).toEqual([s, undefined]);
+	expect(pastWork("Why did we pick the green glaze?")).toBeTruthy();
+	if (remembers) for (const [s, p] of [["What project memory do we have about glazes?"], ["What's in our memory about OAuth and login?"], ["What does Kiln's project memory say about glazes?", "Kiln"], ["Look in Kiln project memory, why was it slow?", "Kiln"]]) expect([s, of(s!)?.project]).toEqual([s, p]);
 });

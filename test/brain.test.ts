@@ -292,6 +292,11 @@ test("a clear request for T3 needs no click, whatever was asked before, and a cl
 	const w = keeps(), b = app([[call("ask", { question: "Click to confirm: send it?", options: ["Confirm", "Cancel"] })], job, "Sent."], { worker: w, heard: said }); b.say(); await until(() => asking(b));
 	b.send({ type: "choice", id: b.messages.findLast((m: any) => m.options?.length).id, n: 0 }); await until(() => w.jobs.length === 1);
 	expect(JSON.stringify(b.sent)).toContain("HE CLICKED: Option 1"); expect(JSON.stringify(w.jobs)).toContain("only hides the sidebar"); expect(JSON.stringify(w.jobs)).toContain("He clicked"); b.mac.close();
+	const long = "The setting was only meant for the sidebar, so, yeah, I mean, everything else should still show up there, and the other one just hasn't been on.", v = keeps(), l = app(["Should I send that?", job, "Sent."], { worker: v, heard: long });
+	l.typed("tidy up"); await until(() => l.captions().includes("Should I send that?")); l.say(); await until(() => v.jobs.length === 1); l.mac.close();
+	for (const heard of ["Hey Riff, yes, get rid of the old one for me.", "Please go ahead and send that to them now.", "Tell the thread to delete all of the old ones."]) {
+		const w = keeps(), c = app(["Delete the old one?", job, "Click."], { worker: w, heard }); c.typed("tidy up"); await until(() => c.captions().includes("Delete the old one?")); c.say(); await until(() => c.captions().includes("Click.")); expect([heard, w.jobs.length]).toEqual([heard, 0]); c.mac.close();
+	}
 });
 test("a stopped job stays on record until it has really stopped", async () => {
 	const path = `/tmp/riff-worker-${process.pid}-halt`, calls: string[] = []; let down = true, stuck = true;

@@ -157,6 +157,10 @@ export const leaveMe = /^\W*(?:(?:um+|uh+|ok|okay|hey|riff|rift|please|wait|sorr
 const stops = (words: string) => shortcut(words) === "stop" || halted.test(words);
 export const agreeing = /^\W*(?:(?:um+|uh+|er+|oh|well|so|hmm+)\W+)*(?:y(?:es|eah|ep|up)|sure|ok(?:ay)?|go ahead|do (?:it|that)|please do|i (?:(?:do|did|already) )*(?:confirm|agree|approve)(?:ed|d)?|fine|correct|right|absolutely|definitely)\b/i;
 
+/** A yes, or a pick, that what he said could be: at its start, or anywhere if it's short. In a long message "yeah" is only how he talks. */
+const mayAgree = (s: string) => { const w = s.trim().split(/\s+/); return yes.test((w.length > 14 ? w.slice(0, 6) : w).join(" ")); };
+const yes = /\b(?:y(?:es|eah|ep|up)|sure|ok(?:ay)?|go (?:right )?ahead|go for it|proceed|continue|confirm\w*|approv\w*|agree\w*|do (?:it|that|this|them)|option|(?:first|second|third|fourth|last|other) one)\b/i;
+
 /** His words without the noise, to tell whether two listens heard the same request. */
 const gist = (s: string) => plain(s).filter(w => !/^(?:u+[hm]+|e+r+m*|hmm+|oh|ok|okay|so|well|like|please|riff|the|a|an)$/.test(w)).join(" ");
 /** Commands that can only read, and the options they may have. Anything else waits to be sure of his words. */
@@ -754,7 +758,7 @@ export class MacSession {
 		turn.times.mark("typed");
 		this.#state("working");
 		if (this.brain) {
-			const hit = teaching.test(words) || !this.#which ? this.#direct(words) : undefined;
+			const hit = !clicked && (teaching.test(words) || !this.#which) ? this.#direct(words) : undefined;
 			if (hit) return void this.#atOnce(turn, hit, words, { typed: words, points: this.#pointsFor() });
 			return void this.#think(turn, { typed: words, clicked, points: this.#pointsFor() });
 		}
@@ -1277,8 +1281,9 @@ export class MacSession {
 				const reporting = name === "job" && !question && heardAs.to === "riff" && (!guarded || !unlike && heardAs.voice === "his");
 				const previous = (s?: string) => reporting ? priorQuestion(s, now.heard!) : s;
 				// A whole request of his own for T3 isn't a yes to whatever was asked before, and he can take it back.
-				const own = name === "job" && !guarded && !question && heardAs.voice === "his" && heardAs.to === "riff" && plain(now.heard).length > 5 && !agreeing.test(now.heard);
-				if (own) return;
+				// Not when he was told to click, or if any of it could be a yes or more than a message.
+				if (name === "job" && !guarded && !question && heardAs.voice === "his" && heardAs.to === "riff" && plain(now.heard).length > 5 && !mayAgree(now.heard) && !lasting.test(now.heard.replace(/\b(?:send|sent|post)\b/gi, ""))
+					&& !/click to confirm/i.test([turn.asked, brain.askedBefore(now)].join(" ")) && await alike?.catch(() => 0)! >= HIS) return;
 				// Feedback is never a yes to something else, whatever T3 or Riff last asked him.
 				const asked = name === "job" && fed(now.heard) ? "" : [previous(turn.asked), previous(brain.askedBefore(now)), question?.question, ...question?.options ?? []].filter(Boolean).join(" ");
 				if (asked && (lasting.test(asked) || lasting.test(now.heard) || guarded && heardAs.voice !== "his" && (plain(now.heard).length <= 5 || agreeing.test(now.heard))) || guarded && notHis()) brain.needsClick = true;

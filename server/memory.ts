@@ -27,12 +27,12 @@ export async function recall(query: string, project: string | undefined, folder:
 	const go = async (how: string) => { for (const f of from) { const out = await run([...which, how, query, "8"], f, stop).catch(() => undefined); if (out !== undefined) cwd = f; if (out !== undefined || stop.aborted) return out; } };
 	const wanted = [...new Set(query.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? [])], fits = (s = "") => wanted.filter(w => s.toLowerCase().includes(w)).length >= wanted.length / 3;
 	const whole = async (list: string) => {
-		const lines = list.split(/\n(?=- )/), ids = lines.slice(0, 3).map(l => /^- \[([\w:.-]+)\]/.exec(l)?.[1]).filter(id => id !== undefined);
+		const lines = list.split(/\n(?=- )/), ids = lines.slice(0, 3).map(l => /^- \[(\w[\w:.-]*)\]/.exec(l)?.[1]).filter(id => id !== undefined);
 		const full = ids.length ? await run([...which, "get", ...ids], cwd, stop).catch(() => undefined) : undefined;
 		return full ? full.split(/\n(?=## )/).map(r => r.slice(0, 5000)).join("\n") + "\n\nLESS LIKELY, CUT SHORT\n" + lines.slice(ids.length).map(l => l.slice(0, 300)).join("\n") : list;
 	};
 	const exact = await go("search"); let out = exact && await whole(exact);
-	if (!exact || !fits(out)) { const more = await go("recall"); if (exact === undefined && more === undefined) { signal.throwIfAborted(); throw new Error("The memory didn't answer, so this says nothing about what's in it."); } if (more) out = [await whole(more), exact].filter(Boolean).join("\n"); }
+	if (!exact || !fits(out)) { const more = await go("recall"); if (!exact && more === undefined) { signal.throwIfAborted(); throw new Error("The memory didn't answer, so this says nothing about what's in it."); } if (more) out = [await whole(more), exact].filter(Boolean).join("\n"); }
 	signal.throwIfAborted();
 	return safe(out ?? "").slice(0, 14_000);
 }

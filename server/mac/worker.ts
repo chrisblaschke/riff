@@ -341,6 +341,7 @@ export class Worker {
 		try { on = picked ?? (m.on ? this.#named(m.on, undefined, true) : await this.#selected(r)); }
 		catch (e) { if (e instanceof Which) for (const c of e.choices) if ("thread" in c.to) c.to = { side: c.to.thread }; throw e; }
 		mayWrite(on);
+		if (!on.projectId) { const { thread } = await this.dir.t3.call("t3_thread_read", { ...ref(on), limit: 1, runLimit: 1 }); if (!thread || !isHis(thread)) mayWrite({ ...on, by: thread?.startedBy?.displayName || "someone else" }); } // too new for the list
 		if (await this.#unqueue(wrong) === undefined) throw new Error(STUCK); signal.throwIfAborted();
 		const id = (t?: Spot | null) => t?.threadId === on.threadId && at(threadAt(t)) === at(on);
 		if (!id(now.thread) && !id(now.main)) {
