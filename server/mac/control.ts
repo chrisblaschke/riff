@@ -66,7 +66,7 @@ export class Control {
 	reply(id: number, reply: unknown) { this.#pending.get(id)?.finish(reply); }
 	decision(token: string, yes: boolean) { if (this.#approval && this.#approval.token === token) this.#approval.finish(yes); }
 	stop(force = false) {
-		if (force || [...this.#pending.values()].some(p => p.message === "do")) this.#post({ message: "stop" });
+		if (force || [...this.#pending.values()].some(p => /^(?:do|note|clear)$/.test(p.message))) this.#post({ message: "stop" });
 		this.discard();
 	}
 	discard() {
@@ -86,7 +86,7 @@ export class Control {
 				if (value) ok(value); else no(new Error("Mac call interrupted"));
 			};
 			const abort = () => finish();
-			const timer = setTimeout(() => { if (call.message === "do") this.#post({ message: "stop" }); finish(); }, ms);
+			const timer = setTimeout(() => { if (/^(?:do|note)$/.test(call.message)) this.#post({ message: "stop" }); finish(); }, ms);
 			this.#pending.set(id, { message: call.message, finish });
 			signal.addEventListener("abort", abort, { once: true });
 			this.send({ type: "call", id, call });
@@ -129,9 +129,9 @@ export class Control {
 		const r = await this.#call({ message: "draw", marks, seconds: steps ? 30 : 10 }, signal);
 		return r.drawn === marks.length ? undefined : String(r.error ?? "The Mac couldn't draw it.").slice(0, 300);
 	}
-	/** Words written beside things, in the page's empty space. A note about something out of view scrolls there once he has read the others. */
-	async note(marks: object[], quick: boolean, signal: AbortSignal): Promise<{ drawn: number; error?: string }> {
-		const r = await this.#call({ message: "note", marks, quick }, signal);
+	/** Words written beside things, in the page's empty space. A note about something out of view scrolls there once he has read the others. `fresh` takes down what was up. */
+	async note(marks: object[], quick: boolean, fresh: boolean, signal: AbortSignal): Promise<{ drawn: number; error?: string }> {
+		const r = await this.#call({ message: "note", marks, quick, ...fresh && { fresh } }, signal, 60_000);
 		return { drawn: Number(r.drawn) || 0, ...r.error && { error: String(r.error).slice(0, 600) } };
 	}
 	/** Takes the notes down once he has had time to read them. */

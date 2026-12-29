@@ -33,7 +33,7 @@ final class Session: ObservableObject, @unchecked Sendable {
     private let live = Locked(Live())
     private let keys = Locked<Shortcut?>(nil)        // Riff's own shortcut
     private let calls = DispatchQueue(label: "riff.calls", qos: .userInteractive, attributes: .concurrent)
-    private static let allowed: Set<String> = ["ready", "status", "windows", "see", "at", "look", "list", "do", "stop", "draw", "clear", "bar"]
+    private static let allowed: Set<String> = ["ready", "status", "windows", "see", "at", "look", "list", "do", "stop", "draw", "note", "clear", "bar"]
     private var ear = Ear(), pieces = 0        // the sound queue only
     private let health = Locked(Health(at: 0)), sending = NSLock()
     @MainActor private var sound = Health.State.starting, microphone = "", clock: Timer?, reported = 0.0, looked = 0.0, worked = 0.0, joined = false, settled = false, redialed = 0.0, redials = 0, answered = 0.0
@@ -242,6 +242,7 @@ final class Session: ObservableObject, @unchecked Sendable {
     private func interrupt(_ did: String) {
         live.change { $0.bump() }
         Watch.shared.stop()
+        Control.shared.dropNotes()
         voice.hush()
         send(["type": "user", "did": did])
         DispatchQueue.main.async { [self] in

@@ -10,7 +10,7 @@ struct Blank {
         let step = Self.cell * scale
         let (cols, rows) = (Int(CGFloat(width) / step), Int(CGFloat(height) / step))
         var busy = [Int32](repeating: 0, count: (cols + 1) * (rows + 1)), light = [UInt8](repeating: 0, count: max(1, cols * rows))
-        pixels.withUnsafeBytes { p in
+        if pixels.count >= height * row { pixels.withUnsafeBytes { p in
             for r in 0..<rows {
                 var line: Int32 = 0
                 for c in 0..<cols {
@@ -27,7 +27,7 @@ struct Blank {
                     busy[(r + 1) * (cols + 1) + c + 1] = busy[r * (cols + 1) + c + 1] + line
                 }
             }
-        }
+        } }
         (self.cols, self.rows, self.busy, self.light) = (cols, rows, busy, light)
         bounds = CGRect(x: origin.x, y: origin.y, width: CGFloat(cols) * Self.cell, height: CGFloat(rows) * Self.cell)
     }
@@ -41,7 +41,7 @@ struct Blank {
     }
     func isLight(_ point: CGPoint) -> Bool {
         guard bounds.contains(point) else { return false }
-        return light[Int((point.y - bounds.minY) / Self.cell) * cols + Int((point.x - bounds.minX) / Self.cell)] > 140
+        return light[min(rows - 1, Int((point.y - bounds.minY) / Self.cell)) * cols + min(cols - 1, Int((point.x - bounds.minX) / Self.cell))] > 140
     }
 }
 
@@ -200,7 +200,9 @@ struct Notes {
         }
         let total = at - begin
         animate(dot, "position", stops.map { NSValue(point: $0.1) }, stops.map { NSNumber(value: ($0.0 - begin) / total) }, at: begin, for: total, stay: true)
-        animate(dot, "opacity", [1, 1], at: begin, for: total)
+        let shown = CAKeyframeAnimation(keyPath: "opacity")
+        (shown.values, shown.beginTime, shown.duration) = ([1, 1], begin, total)  // not before its turn
+        dot.add(shown, forKey: "opacity")
         all.addSublayer(dot)
         written = at
         pen = CGPoint(x: note.rect.minX + (stops.last!.1.x - rect.minX), y: note.rect.maxY - note.step / 2)

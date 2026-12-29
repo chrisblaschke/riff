@@ -816,7 +816,7 @@ const straight = (brain: any, tools: any, more = {}) => brain.run({ typed: "x", 
 
 test("steps are read out of a call that isn't finished", () => {
 	expect(stepsIn('{"steps":[{"act":"click","on":{"find":"a}]"}},{"act":"type","te')).toEqual([{ act: "click", on: { find: "a}]" } }]);
-	expect(stepsIn('{"last":true,"steps":[{"act":"click"}]}')).toHaveLength(1); expect(stepsIn('{"quick":true,"notes":[{"on":"k1","text":"One"},{"on":"k2","te')).toEqual([{ on: "k1", text: "One" }]); expect(stepsIn('{"note":[{}]')).toEqual([]);
+	expect(stepsIn('{"last":true,"steps":[{"act":"click"}]}')).toHaveLength(1); expect(stepsIn('{"quick":true,"notes":[{"on":"k1","text":"One"},{"on":"k2","te', "notes")).toEqual([{ on: "k1", text: "One" }]); expect(stepsIn('{"note":[{}]')).toEqual([]);
 });
 test("each step runs as it's written, once", async () => {
 	const did: any[] = []; let finish!: () => void;

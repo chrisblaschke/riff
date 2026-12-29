@@ -213,6 +213,7 @@ final class Overlay: @unchecked Sendable {
             DispatchQueue.main.asyncAfter(deadline: .now() + 90, execute: work)
         }
     }
+    var noted: Bool { onMain { !notes.placed.isEmpty } }
     /// When he has had time to read the notes on screen. They're written first, and reading starts meanwhile.
     func read(quick: Bool) -> TimeInterval {
         onMain { notes.placed.isEmpty ? 0 : notes.written + (quick ? 0.9 : min(4, 1 + Double(notes.letters) * 0.02)) }

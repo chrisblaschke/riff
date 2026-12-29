@@ -186,8 +186,8 @@ async function again<T>(go: () => Promise<T>, signal: AbortSignal, may = () => t
 }
 
 /** The steps, or the notes to draw, that are complete in a call that's still being written. */
-export function stepsIn(args: string): any[] {
-	const from = /^\s*\{\s*(?:"(?:last|quick)"\s*:\s*(?:true|false)\s*,\s*)*"(?:steps|notes)"\s*:\s*\[/.exec(args)?.[0].length, out: any[] = [];
+export function stepsIn(args: string, of = "steps"): any[] {
+	const start = /^\s*\{\s*(?:"(?:last|quick)"\s*:\s*(?:true|false)\s*,\s*)*"(steps|notes)"\s*:\s*\[/.exec(args), from = start?.[1] === of && start[0].length, out: any[] = [];
 	if (!from) return out;
 	for (let i = from, depth = 0, open = 0, quoted = false; i < args.length; i++) {
 		const c = args[i];
@@ -229,7 +229,7 @@ export class Answer {
 	async *pieces(signal: AbortSignal): AsyncGenerator<{ c: Calling; n: number; steps?: any[] }> {
 		for (let n = 0, sent = 0; ;) {
 			signal.throwIfAborted(); // what's already here isn't started once he has stopped it
-			const c = this.calls[n], steps = (c?.name === "mac" || c?.name === "draw") && !c.whole ? stepsIn(c.args).slice(sent) : [];
+			const c = this.calls[n], steps = (c?.name === "mac" || c?.name === "draw") && !c.whole ? stepsIn(c.args, c.name === "draw" ? "notes" : "steps").slice(sent) : [];
 			if (c?.whole) { yield { c, n: sent }; n++; sent = 0; }
 			else if (steps.length) { yield { c, n: sent, steps }; sent += steps.length; }
 			else if (this.error) throw this.error;
@@ -499,7 +499,7 @@ export class Brain {
 			let done = !!r, stop = false, screen: Part[] = [], risked = false;
 			for (const a of acts) {
 				try { JSON.parse(a.item.arguments); } catch { a.item.arguments = "{}"; } // lost partway through
-				const all = a.outs.length ? await Promise.all(a.outs) : [{ out: "Not done, because the step before it didn't work.", failed: true } as Done], out = { type: "function_call_output", call_id: a.c.id, output: all.map(d => d.out).join("\n") || "Done." };
+				const all = a.outs.length ? await Promise.all(a.outs) : [{ out: "Not done, because the step before it didn't work.", failed: true } as Done], out = { type: "function_call_output", call_id: a.c.id, output: all.map(d => d.out).filter(Boolean).join("\n") || "Done." };
 				items.push(out); turn.items.push({ ...out, output: out.output.slice(0, 3000) });
 				for (const d of all) { if (d.more) screen.push(...d.more); stop ||= !!d.stop; }
 				failed ||= all.some(d => !!d.failed);

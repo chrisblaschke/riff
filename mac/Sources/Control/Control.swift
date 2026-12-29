@@ -33,7 +33,7 @@ final class Control: @unchecked Sendable {
         var steps: [Step]?, ifBusy: String?, perMinute: Double?, keepGoing: Bool?                          // do
         var token: String?                                                                   // test builds
         var marks: [Mark]?, seconds: Double?                                                               // draw
-        var quick: Bool?, read: Bool?                                                                      // note, clear
+        var quick: Bool?, fresh: Bool?, read: Bool?                                                        // note, clear
     }
 
     func handle(_ data: Data, from caller: Caller) -> Data {
@@ -172,6 +172,7 @@ final class Control: @unchecked Sendable {
             return ["liveDisplays": camera.live]
         case "stop":
             Watch.shared.stop()
+            dropNotes()
             return ["stopped": true]
         case "draw":
             if Overlay.shared.isAsking { throw Refusal("The user is being asked to approve something. Nothing can be drawn until he answers.") }
@@ -184,6 +185,7 @@ final class Control: @unchecked Sendable {
         case "note":
             if Overlay.shared.isAsking { throw Refusal("The user is being asked to approve something. Nothing can be drawn until he answers.") }
             guard caller == .riff else { throw Refusal("The test tool can't draw.") }
+            if m.fresh == true { guiding.change { $0 += 1 }; Overlay.shared.clear() }
             return try note(m.marks ?? [], quick: m.quick == true, stops)
         case "clear":
             if m.read == true, !finishReading(quick: m.quick == true, guiding.value, stops) { return ["cleared": true] }
@@ -250,6 +252,12 @@ final class Control: @unchecked Sendable {
 
     // MARK: Notes on the screen
 
+    /// Notes stop being written, and come down, as soon as he stops it. Other drawings stay.
+    func dropNotes() {
+        guard Overlay.shared.noted else { return }
+        guiding.change { $0 += 1 }
+        Overlay.shared.clear()
+    }
     /// Until he has read what's there. False when he stopped it or something else took its place.
     private func finishReading(quick: Bool, _ mine: Int, _ stops: Int) -> Bool {
         while guiding.value == mine, Watch.shared.stops == stops {
@@ -262,37 +270,42 @@ final class Control: @unchecked Sendable {
     /// Writes each note beside its subject. One about something scrolled out of view waits until he has read the others, then goes there.
     private func note(_ marks: [Mark], quick: Bool, _ stops: Int) throws -> [String: Any] {
         guard !marks.isEmpty else { throw Refusal("Say what the notes are about.") }
-        var wrong: [String] = [], picture: Picture?, drawn = 0, moved = false
+        var wrong: [String] = [], picture: Picture?, blank: Blank?, drawn = 0, moved = false, mine = guiding.value, hidden = 0
         for mark in marks {
             guard case .id(let id)? = mark.on, let text = mark.text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { wrong.append("A note needs a control id and its words."); continue }
             guard let record = reader.registry[id] else { wrong.append("\(id) is gone."); continue }
-            let mine = guiding.value
-            // He has gone to something else, so there's no use trying the rest.
-            guard let window = Window.find(record.window), Window.top(at: CGPoint(x: window.frame.midX, y: window.frame.midY))?.pid == window.pid else { wrong.append("Another window is in front of it."); break }
-            do {
-                var at: CGRect
-                if let here = try? spot(id, tries: 1, reading: true) { at = here } else {
-                    guard finishReading(quick: quick, mine, stops) else { throw Refusal("Stopped.") }
+            var at = CGRect.null
+            do { at = try spot(id, tries: 1, reading: true) } catch let refusal as Refusal {
+                // Only what's scrolled away, or under a bar of its own page, is worth scrolling for.
+                guard let now = Facts.read(record.element)?.facts, now.role == record.facts.role, now.label == record.facts.label else { wrong.append(refusal.why); continue }
+                do {
+                    guard finishReading(quick: quick, mine, stops) else { break }
+                    mine = guiding.changed { $0 += 1 }  // so nothing still watching the last notes takes down the next
                     Overlay.shared.clear()
                     try bring(record)
                     (picture, moved) = (nil, true)
                     at = try spot(id, reading: true)
+                } catch let refusal as Refusal {
+                    wrong.append(refusal.why)
+                    hidden += refusal.why.contains("is covered") ? 1 : 0
+                    if hidden > 1 { wrong.append("Another window is in front."); break }
+                    continue
                 }
-                guard let window = Window.find(record.window), let display = Camera.displays().first(where: { CGDisplayBounds($0).contains(CGPoint(x: at.midX, y: at.midY)) }) else { throw Refusal("\(id) isn't on a screen.") }
-                if picture?.display != display { picture = try camera.display(display, after: moved ? now() - 0.02 : 0) }
-                // A long row or block: point at where it starts, not its middle.
-                if at.height > 90 { at.size.height = 60 }
-                let p = picture!, blank = Blank(pixels: p.pixels, width: p.width, height: p.height, row: p.row, scale: p.scale, origin: p.origin, covered: Overlay.shared.covered)
-                guard guiding.value == mine, Watch.shared.stops == stops else { throw Refusal("Stopped.") }
-                let first = Overlay.shared.read(quick: true) == 0
-                Overlay.shared.note(text, on: at, in: window.frame, blank, color: mark.color.map { Overlay.color($0) }, quick: quick)
-                drawn += 1
-                if first { follow(record, at, window) }
-            } catch let refusal as Refusal {
-                wrong.append(refusal.why)
-                if refusal.why == "Stopped." { break }
             }
+            guard let window = Window.find(record.window), let display = Camera.displays().first(where: { CGDisplayBounds($0).contains(CGPoint(x: at.midX, y: at.midY)) }) else { wrong.append("\(id) isn't on a screen."); continue }
+            if picture?.display != display {
+                let p = try camera.display(display, after: moved ? now() - 0.02 : 0)
+                (picture, blank) = (p, Blank(pixels: p.pixels, width: p.width, height: p.height, row: p.row, scale: p.scale, origin: p.origin, covered: Overlay.shared.covered))
+            }
+            // A long row or block: point at where it starts, not its middle.
+            if at.height > 90 { at.size.height = 60 }
+            guard guiding.value == mine, Watch.shared.stops == stops else { break }
+            let first = !Overlay.shared.noted
+            Overlay.shared.note(text, on: at, in: window.frame, blank!, color: mark.color.map { Overlay.color($0) }, quick: quick)
+            (drawn, hidden) = (drawn + 1, 0)
+            if first { follow(record, at, window, mine) }
         }
+        if Watch.shared.stops != stops { wrong = ["Stopped."] } else if guiding.value != mine { wrong = ["The page moved, so the notes came down."] }
         var reply: [String: Any] = ["drawn": drawn]
         if !wrong.isEmpty { reply["error"] = wrong.joined(separator: " ") }
         return reply
@@ -320,17 +333,16 @@ final class Control: @unchecked Sendable {
         _ = still()
     }
     /// Notes about something that has moved or gone are wrong, so they go too.
-    private func follow(_ record: Registry.Record, _ frame: CGRect, _ window: Window) {
-        let mine = guiding.value
+    private func follow(_ record: Registry.Record, _ frame: CGRect, _ window: Window, _ mine: Int) {
         DispatchQueue.global(qos: .utility).async { [self] in
             var misses = 0
-            while guiding.value == mine, Overlay.shared.read(quick: true) > 0 {
+            while guiding.value == mine, Overlay.shared.noted {
                 Thread.sleep(forTimeInterval: 0.15)
                 guard let now = Facts.read(record.element)?.facts.frame.intersection(window.frame), !now.isNull, abs(now.minY - frame.minY) < 8, abs(now.minX - frame.minX) < 8,
                       let top = Window.top(at: CGPoint(x: now.midX, y: now.midY)), top.id == window.id else { misses += 1; if misses > 1 { break }; continue }
                 misses = 0
             }
-            if misses > 1, guiding.value == mine { Overlay.shared.clear() }
+            if misses > 1, guiding.value == mine { guiding.change { $0 += 1 }; Overlay.shared.clear() }
         }
     }
 
