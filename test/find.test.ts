@@ -31,6 +31,8 @@ test("one only his T3 window can reach is found there, whatever it's called, and
 	const got = await findThreads(none, app, { query: "dodo submarine | cold war submarines", who: "Rick", sort: "created" }, signal);
 	expect(asked[0]).toMatchObject({ person: "rik", order: "created" }); expect(got.sure?.thread).toMatchObject({ threadId: "far1", environmentId: "far", app: true, by: "Rik Marlow" }); expect(got.notes).toEqual([]);
 	expect(await app.openThread(got.sure!.thread as any)).toBe(true); expect(opened).toEqual(["far1"]);
+	const nobody = await findThreads(none, { threads: async () => [{ environmentId: "far", threadId: "far2", title: "Submarine sketches" }] }, { query: "submarine sketches", who: "Rick" }, signal); // T3 can't tell whose it is
+	expect(nobody.matches[0]).toMatchObject({ owner: "unknown", thread: { threadId: "far2", by: "someone else" } });
 	let n = 0; const old = new T3App(async line => { const { type } = JSON.parse(line); if (type === "ui-state") return { ok: true, state: { focused: true, thread: null, main: null } as any }; n++; return { ok: false, code: "invalid-request" }; });
 	for (let i = 0; i < 2; i++) expect(await old.threads({})).toBeUndefined(); expect(n).toBe(1); expect((await old.state())?.focused).toBe(true);
 });
