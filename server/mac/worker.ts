@@ -79,7 +79,7 @@ type Route = { thread?: string; project?: string; page?: string; opened?: string
 type Book = { channels: State[]; pins: [string, Thread][]; sends?: Receipt[] };
 const at = (t?: { environmentId?: string; threadId: string } | null) => t ? `${t.environmentId ?? ""}/${t.threadId}` : "";
 const choose = (threads: Thread[], why = "Which thread?") => { const one = threads.filter((t, i) => threads.findIndex(x => at(x) === at(t)) === i).slice(0, 4), names = called(one.map(threadPlace)); return new Which(why, one.map((thread, i) => ({ label: names[i], to: { thread } }))); };
-const PLAIN = /^(?:main|current|existing|actual|regular) (?=\S)/i;
+export const PLAIN = /^(?:main|current|existing|actual|regular) (?=\S)/i;
 const inHome = (h: Home) => `${h.group ?? h.project}${h.host ? ` on ${h.host}` : ""}`;
 const sites = (r: Route) => [r.project && "project:" + r.project, r.page && URL.parse(r.page)?.origin].filter((s): s is string => !!s);
 const personal = /\b(?:my (?:files|downloads|texts|messages|photos|pictures|photo library|inbox|emails)|(?:sent|texted|emailed|messaged) me|(?:find|pull|get|fetch) .{0,40}from (?:my )?(?:messages|photos|mail|files))\b/i;

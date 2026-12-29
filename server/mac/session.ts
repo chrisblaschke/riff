@@ -11,7 +11,7 @@ import { likeness, voice, type Voice } from "./speaker.ts";
 import { earsWarm, type Hearing } from "../ears/index.ts";
 import { priorQuestion, recentThreads, vocabulary, type Vocabulary } from "../ears/context.ts";
 import { Copy, draft } from "../ears/copy.ts";
-import { directJob, jobPicture, Unsure, type Asked, type News, type Worker } from "./worker.ts";
+import { PLAIN, directJob, jobPicture, Unsure, type Asked, type News, type Worker } from "./worker.ts";
 import { paused, still } from "./feedback.ts";
 import { aboutSend, meant, mixedSide, onlyWhere, Which, type Held, type To } from "./where.ts";
 import type { AppState } from "../t3/app.ts";
@@ -1601,7 +1601,7 @@ export class MacSession {
 					// His word for it, or the model's when he put it another way. Moving the last one there is the worker's job.
 					const f = direct === true ? fed(words) ?? (still(words) ? begun : undefined) : fed(words, meant(words) || redirect === true ? undefined : route.thread);
 					// It's fixed and shipped with nobody asking him again, so a voice unlike his needs the better listen to say it was him. That goes for the model too.
-					const toFeedback = !!f || [((m) => m?.to === "named" ? m.name : undefined)(meant(words)), route.thread].some(n => n && this.worker!.feedback?.named(n));
+					const toFeedback = !!f || [((m) => m?.to === "named" ? m.name : undefined)(meant(words)), route.thread].some(n => n && this.worker!.feedback?.named(n.replace(PLAIN, "")));
 					if (toFeedback && !input.typed && heardAs.voice !== "his" && !((await alike?.catch(() => 0) ?? 0) >= HIS)) { this.#caption("That didn’t sound like you, so nothing was sent.", "riff"); return cancelResult(`Not sent: that didn't sound like ${OWNER}.`); }
 					// Without the model, it has to be plain that it's feedback and that he was talking to Riff.
 					if (direct === true && (!f || !input.typed && !quick() && heardAs.to !== "riff")) return { failed: true, out: `Not sent. What was heard: "${words}". If he's giving feedback, call job with thread 'feedback' or '<app> feedback'. If not, do what he asked, or ignore it if he wasn't talking to you.` };

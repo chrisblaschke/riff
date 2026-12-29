@@ -85,7 +85,7 @@ enum Safety {
         // His own agents: a message there reaches nobody else, whatever it's about. Only an icon goes by Riff's description.
         if listed(pid, agents) || host.map(agentSites.contains) == true { return names.isEmpty && reason == nil ? find(final, what).map { "Riff's description says \"\($0)\"" } : nil }
         if let word = find(final, what) { return "Riff's description says \"\(word)\"" }
-        if isTerminal(pid) {
+        if isTerminal(pid) || reason == "it runs a command" { // or one inside a page
             guard let command else { return nil }
             return command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Riff can't read the command it runs" : find(destructive, " " + command).map { "the command has \"\($0)\"" }
         }
