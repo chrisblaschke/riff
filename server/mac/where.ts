@@ -3,7 +3,9 @@
 import type { Thread } from "../t3/threads.ts";
 
 const POLITE = /^(?:(?:hey|okay|ok|so|um|uh|and|riff|please|now|then|no|nope|sorry|wait|actually|yeah|yes|(?:can|could|would|will) you|i(?:['’]d| would) like you to|i (?:want|need) you to|go ahead and|let['’]?s)[, ]+)*/i;
-const plain = (s: string) => s.replace(/\bt[ -]?three\b/gi, "T3").replace(/\s+/g, " ").trim().replace(POLITE, "");
+export const plain = (s: string) => s.replace(/\bt[ -]?three\b/gi, "T3").replace(/\s+/g, " ").trim().replace(POLITE, "");
+/** "The correct thread" is no thread's name, however many titles have "correct" in them. */
+const vague = (name: string) => /^(?:(?:the|a|an|very|most|correct|proper|appropriate|relevant|existing|right|wrong|best|usual|actual|respective|corresponding|suitable|same|other|specific|particular)\b ?)+$/i.test(name.trim());
 /** Words that point back at what he said before, and are nothing to send by themselves. */
 const BACK = /^(?:it|this|that|them|these|those|the same(?: thing)?|the question|my question)?[.!?]*$/i;
 const SIDE = /\bside[- ]?(?:chat|thread|conversation)\b/i, TOLD = /^(?:tell|ask|message|have|get) (?:the |my )?(?!(?:an?|another|one|some|brand[- ]new|new|fresh|separate|side|it|them)\b|(?:this|that|same|current)\b(?! (?:T3 )?(?:thread|agent)\b))[^.?!,]{1,60}? (?:thread|agent) (?:to|that|about|if|whether)\b/i;
@@ -44,7 +46,7 @@ export function meant(said?: string): Meant | undefined {
 	if (/\b(?:to|in|into|tell|ask|message) the main (?:T3 )?(?:thread|chat|conversation|one|agent)\b/i.test(s)) return { to: "main" };
 	if (HERE.test(s) || /^(?:current|selected|open|active)$/i.test(direct ?? "")) return { to: "here" };
 	if (/\b(?:to|in|into|tell|ask|message) (?:that|the same) (?:T3 )?(?:thread|agent)\b/i.test(s)) return { to: "that" };
-	const names = [...s.matchAll(/\b(?:to|in|into|tell|ask|message|use) (?:the |my )([\p{L}\p{N}][\p{L}\p{N} .'’_-]{0,60}?) (?:T3 )?thread\b/giu)].map(m => m[1]).filter(n => !/\b(?:and|or|new|other|main|right|wrong|to|thread)\b/i.test(n));
+	const names = [...s.matchAll(/\b(?:to|in|into|tell|ask|message|use) (?:the |my )([\p{L}\p{N}][\p{L}\p{N} .'’_-]{0,60}?) (?:T3 )?thread\b/giu)].map(m => m[1]).filter(n => !vague(n) && !/\b(?:and|or|new|other|main|right|wrong|to|thread)\b/i.test(n));
 	return new Set(names).size === 1 ? { to: "named", name: names[0] } : undefined;
 }
 
@@ -52,7 +54,7 @@ export function meant(said?: string): Meant | undefined {
 export function onlyWhere(said: string) {
 	const m = /^((?:send|put|move|give|pass) (?:it|that|this)(?: message)? (?:over )?(?:to|in|into) |(?:use|try) )?(?:(?:to|in|into) )?(?:the |my )?([^,.;!?]{1,60}?)( (?:T3 )?(?:thread|agent))?[.!?]*$/i.exec(plain(said));
 	// A name has none of these: with one, there's something to do as well, or it's a new thread or a side chat.
-	return m && (m[1] || m[3]) && !/\b(?:the|my|an?|and|or|then|to|in|into|on|for|about|with|it|this|that|new|fresh|separate|another|side)\b/i.test(m[2]) ? m[2] : undefined;
+	return m && (m[1] || m[3]) && !/\b(?:the|my|an?|and|or|then|to|in|into|on|for|about|with|it|this|that|new|fresh|separate|another|side)\b/i.test(m[2]) && !vague(m[2]) ? m[2] : undefined;
 }
 const SECOND = /\b(?:and|then) (?:open|bring|show|switch|take me|go to|send|call|tell|ask|message|click|press)\b/i, RETRACTED = /\b(?:but|instead|actually|never mind|forget it|don['’]?t|do not|not to|my (?:files|photos|messages|downloads)|texted|emailed)\b/i;
 /** He took it back, or wants something else too: for the brain, not a shortcut. */
@@ -69,7 +71,7 @@ export function directJob(words?: string) {
 	const m = /^(?:(?:tell|ask|message) |(?:pass|send|relay|forward) (?:it|this|that)(?: along)? to )(?:(?:the|my) )?(?:t(?:3| three) )?([\p{L}\p{N}][\p{L}\p{N} .'’_-]{0,60}?) (?:t3 )?thread\b(.*)$/iu.exec(s);
 	if (!m || /^(?: for| about| called| named| with| in | that has| that was)/i.test(m[2]) || /\b(?:and|to|or|as|from|an?|new|side)\b/i.test(m[1])) return;
 	if (/^(?:tell|ask|message) /i.test(s) && !/\w/.test(m[2])) return;
-	return /^this$/i.test(m[1]) ? "here" : /^(?:that|same)$/i.test(m[1]) ? "that" : m[1];
+	return /^this$/i.test(m[1]) ? "here" : /^(?:that|same)$/i.test(m[1]) ? "that" : vague(m[1]) ? undefined : m[1];
 }
 
 /** How he puts right what he just sent. place: that was the wrong thread. words: he was misheard, so it's about the same one unless he names
@@ -103,6 +105,6 @@ export class Receipts {
 export type To = { thread: Thread } | { fresh: Home } | { side: Thread };
 /** A project to start a thread in, and the group to put it in. */
 export type Home = { projectId: string; project: string; environmentId?: string; host: string; group?: string };
-export type Held = { words: string; note?: string; data?: object; jpeg?: string };
+export type Held = { words: string; note?: string; data?: object; jpeg?: string; /** It's feedback on this app (feedback.ts). */ feedback?: { key: string; name: string } };
 /** Two or more fit, so nothing was sent. Each choice says where it would go. */
 export class Which extends Error { constructor(message: string, readonly choices: { label: string; to: To }[], /** What goes once he picks, when that's more than he said just now: an earlier send was wrong and has been taken back. */ public held?: Held) { super(message); } }

@@ -3,6 +3,7 @@ import { isHis, MAC, OWNER, ROOT, SAID } from "../owner.ts";
 import { readFileSync } from "node:fs";
 import { called, homes, jobThreads, openPlace, threadAt, threadPlace, titled } from "./places.ts";
 import { corrects, directJob, meant, moves, Receipts, Which, type Held, type Home, type Meant, type Receipt, type To } from "./where.ts";
+import { Pins } from "./feedback.ts";
 import { t3app, type AppState, type Spot, type T3App } from "../t3/app.ts";
 import { History } from "../t3/history.ts";
 import { directory, peers, ref, type Question, type Thread } from "../t3/threads.ts";
@@ -91,10 +92,12 @@ export class Worker {
 	#pins = new Map<string, Thread>();
 	#previous?: { words: string; note?: string; data: object; route: Route; channel: Channel; at: number; receipt?: Receipt };
 	sends = new Receipts([], () => this.#save());
+	/** Which thread takes feedback on which app. */ readonly feedback: Pins;
 	/** His T3 window. */ app: Pick<T3App, "state" | "run"> & Partial<Pick<T3App, "threads" | "openThread">> = t3app;
 	onNews?: (n: News) => void;
 	constructor(private dir: Dir = directory, private path: string | null = file, private every = 2500, private retry = [300, 1500, 4000], private title = "Riff’s worker") {
 		this.history = new History((name, args) => dir.t3.call(name, args), peers);
+		this.feedback = new Pins(path && dirname(path) + "/feedback.json");
 		if (path) try {
 			const saved = JSON.parse(readFileSync(path, "utf8")) as State | Book;
 			if ("channels" in saved) {
@@ -163,7 +166,7 @@ export class Worker {
 			this.busy && `T3 jobs still running (data): ${JSON.stringify(this.#channels.filter(c => c.busy).map(c => c.name))}. Use job_status for progress.`].filter(Boolean).join(" ");
 	}
 	#named(name: string, except?: Thread, ask = false) {
-		const known = !except && this.history.get(name);
+		const known = !except && (this.feedback.named(name) ?? this.history.get(name));
 		if (known) return known;
 		let { target, choices } = jobThreads(name, except);
 		// "The main Riff thread" is seldom called that.
@@ -204,6 +207,7 @@ export class Worker {
 		const [read, projects] = await Promise.all([t3.call("t3_thread_read", { ...ref(t), limit: 1, runLimit: 1 }), t3.call("t3_project_list", { ...t.environmentId && { environmentId: t.environmentId }, limit: 200 })]);
 		return (read.thread.worktreePath ?? projects.projects.find((p: any) => p.id === read.thread.projectId)?.workspaceRoot) as string | undefined;
 	}
+	selected(r: Route) { return this.#selected(r, true); }
 	/** The thread he has selected in T3, and never a guess at it. If he changed it while talking, only he knows which he meant. */
 	async #selected(r: Route, main = false): Promise<Thread> {
 		const seen = await r.seen?.(), of = (s?: AppState): Spot | null | undefined => s && (main ? s.main ?? s.thread : s.thread);
@@ -233,6 +237,7 @@ export class Worker {
 	async #where(m: Meant | undefined, name: string | undefined, r: Route): Promise<To | undefined> {
 		if (r.to) return r.to;
 		if (m?.to === "named") {
+			const pin = this.feedback.named(m.name); if (pin) return { thread: pin };
 			const said = !jobThreads(m.name).target && !jobThreads(m.name).choices.length ? m.name.replace(PLAIN, "") : m.name, { target, choices } = jobThreads(said), all = target ? [target] : choices, theirs = name && !/^(?:here|that|main|new|side|last|worker|other)$/.test(name) ? this.history.get(name) ?? jobThreads(name).target : undefined;
 			if (theirs && all.some(t => at(t) === at(theirs))) return { thread: theirs }; // it knows which of several
 			if (theirs && target) throw choose([target, theirs]);
@@ -294,6 +299,12 @@ export class Worker {
 		const line = r.delivery === "queued" || !r.delivery ? await this.dir.t3.call("t3_queue", { action: "list", ...r.environmentId && { environmentId: r.environmentId }, threadId: r.threadId }).catch(() => undefined) : undefined;
 		if (line?.items?.some((i: any) => i.queuedRunId === r.runId)) return { say: `${to} It’s waiting in line there and hasn’t been read yet.`, link };
 		return { say: `${to} It’s working on it.`, link };
+	}
+	/** The better listen made out other words than what has just gone. Those replace it if it's still unread, and otherwise follow it. */
+	async reheard(r: Receipt, words: string, data: object) {
+		const thread = this.#channelOf(r)?.state.target, note = this.#previous?.receipt === r ? this.#previous.note : undefined; if (!thread) return;
+		const back = await this.#unqueue(r);
+		await this.start(words, data, AbortSignal.timeout(20_000), [!back && "This is the message just before it, heard better. It isn't another request: where they differ, this one counts.", note].filter(Boolean).join(" "), { to: { thread } });
 	}
 	/** Undo the last send, as far as that's still possible, and say how far. */
 	async takeBack(): Promise<string> {

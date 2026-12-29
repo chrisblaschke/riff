@@ -29,6 +29,13 @@ This is a personal project that runs every day on one Linux server and one Mac. 
 - Their questions and results show up in **Agents** and in the bar. Answer by voice, click or number. Permission requests are only answered in T3.
 - Agents reach Riff with [`riff-agent`](docs/riff-agent.md).
 
+### Give feedback on your own apps
+On the Mac, in any app, start with the word: "Feedback: the caption covers the button." It goes to one fixed T3 thread at once, with your exact words, the app and page in front, and a standing request to check for duplicates, fix, verify and ship. Riff says which app it went to.
+- "Riff feedback ..." always goes to Riff's own thread. "Feedback on Jam ..." or "Jam feedback ..." goes to Jam's. Plain "feedback" goes to the app in front when it has the name of one of your T3 projects or groups, and otherwise to Riff.
+- The first time for an app, Riff asks which of its threads to use and remembers your answer. To set or change it, open the thread and say "send feedback on Jam to this thread". The answers are in `~/.local/state/riff/feedback.json`.
+- It leaves about 0.6 s after you stop talking, on the quick local listen. If the second listen makes out other words, those follow.
+- "How's my feedback going?" reads the thread the last one went to. "How's the Jam feedback going?" reads Jam's.
+
 Each project is a plain `index.html` and `style.css` in `~/riff-projects/<name>`, with one git commit per change.
 
 ## Use it on a real site
@@ -61,6 +68,7 @@ The first click asks for all sites at once, so that Riff on the Mac knows what e
 | `RIFF_OWNER` | your name, for the prompts. "the user" |
 | `RIFF_WORKER_ROOT` | where Riff's own shell runs, and the T3 project long jobs go to. Your home folder |
 | `RIFF_MAC_HOST` | your Mac's ssh name, for its open tabs, history and photos. Off when unset |
+| `RIFF_FEEDBACK_THREAD` | the T3 thread that gets feedback on Riff itself, as `threadId` or `environmentId/threadId`. Unset, Riff asks the first time |
 | `RIFF_T3_PERSON` | your T3 person id, if other people share that T3 |
 | `RIFF_T3_PEERS` | other T3 machines it may use, comma separated |
 | `RIFF_AZURE` | a Pi provider on Azure for page edits when ChatGPT's limit has run out. It costs money. Off when unset |
