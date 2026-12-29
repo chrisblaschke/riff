@@ -10,7 +10,7 @@ import { T3 } from "./mcp.ts";
 export const peers = (process.env.RIFF_T3_PEERS ?? "").split(",").filter(Boolean);
 type Environment = { host: string; environmentId?: string };
 export type Project = Environment & { projectId: string; project: string; root: string };
-export type Thread = Project & { settled?: boolean; title: string; threadId: string; link?: string; /** A side chat he has selected himself. */ side?: boolean; /** The teammate who started it. Riff can open and read it, never write in it. */ by?: string; /** Only his T3 window reaches the machine it's on. */ app?: true };
+export type Thread = Project & { settled?: boolean; title: string; threadId: string; link?: string; /** A side chat he has selected himself. */ side?: boolean; /** Open in front of him and not in the list, like one of his helpers'. */ front?: true; /** The teammate who started it. Riff can open and read it, never write in it. */ by?: string; /** Only his T3 window reaches the machine it's on. */ app?: true };
 export type Candidate = Project | Thread;
 export type Question = { requestId: string; id: string; question: string; options: { label: string; value?: string }[]; multiSelect?: boolean; allowCustomAnswer?: boolean };
 export const env = (t: Environment) => t.environmentId ? { environmentId: t.environmentId } : {};

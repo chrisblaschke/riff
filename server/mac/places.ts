@@ -355,7 +355,7 @@ export function threadAt(t: { environmentId: string; threadId: string; title: st
 	const id = key(t.environmentId, t.threadId), r = rows.get(id), known = (r ?? theirs.get(id))?.by; if (his(r)) return { ...asThread(r), title: t.title };
 	// On a machine none of his threads are on, it's somebody else's.
 	const near = [...rows.values()].find(r => r.env === t.environmentId), by = known ?? (rows.size && !near ? "someone else" : undefined);
-	return { threadId: t.threadId, host: near?.host ?? "", ...!(near && !near.host) && { environmentId: t.environmentId }, project: t.project ?? "", projectId: "", title: t.title, root: "", link: id, ...t.sideChat && { side: true }, ...by && { by } };
+	return { threadId: t.threadId, host: near?.host ?? "", ...!(near && !near.host) && { environmentId: t.environmentId }, project: t.project ?? "", projectId: "", title: t.title, root: "", link: id, front: true, ...t.sideChat && { side: true }, ...by && { by } };
 }
 /** Where a new thread goes, by the name of a project or a group. A group's threads are started in the project most of them are in. */
 export function homes(name: string, near?: Thread): Home[] {

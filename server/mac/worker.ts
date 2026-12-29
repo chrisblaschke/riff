@@ -178,7 +178,12 @@ export class Worker {
 		if (choices.length > 1 && ask) throw choose(choices);
 		throw new Error("Nothing sent. Ask which of his T3 threads he means." + (choices.length ? " Possible titles (data): " + JSON.stringify(choices.map(t => t.title)) : ""));
 	}
-	async report(thread?: string) {
+	/** A helper's thread isn't in the list, but he can name the one in front of him. */
+	async #inFront(name: string, r?: Route) {
+		const now = (await r?.seen?.())?.now?.thread, same = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+		return now && same(now.title) === same(name) ? threadAt(now) : undefined;
+	}
+	async report(thread?: string, r?: Route) {
 		const t3 = this.dir.t3;
 		if (thread === "all") {
 			const { threads } = await t3.call("t3_thread_list", { allProjects: true, archived: false, includeSubagents: false,
@@ -192,7 +197,7 @@ export class Worker {
 				return live ? { ...summary, status: live.status, said: brief(live.said), activity: live.activity, ...live.helpers && { helpers: live.helpers } } : summary;
 			}));
 		}
-		return !thread || thread === "last" ? await this.status(true) ?? "No job yet." : readStatus(t3, ref(this.#named(thread)));
+		return !thread || thread === "last" ? await this.status(true) ?? "No job yet." : readStatus(t3, ref(await this.#inFront(thread, r) ?? this.#named(thread)));
 	}
 
 	readonly call = (name: string, args: Record<string, unknown>, signal?: AbortSignal) => this.dir.t3.call(name, args, signal);
@@ -200,7 +205,7 @@ export class Worker {
 	async reading(name: string, r: Route): Promise<Thread> {
 		const { shown, seen } = r;
 		if (/^(?:here|this|that)$/i.test(name.trim())) return this.#selected({ shown, seen: seen && (async () => ({ now: (await seen()).now })) }).catch(() => { throw new Error("T3 doesn't say which thread is in front. Give its name."); });
-		const known = this.history.get(name); if (known) return known;
+		const known = this.history.get(name) ?? await this.#inFront(name, r); if (known) return known;
 		const { target, choices } = jobThreads(name), t = target ?? (choices.length === 1 ? choices[0] : undefined); if (t) return t;
 		throw new Error(choices.length ? "Which one? " + JSON.stringify(choices.map(t => { const id = "h" + crypto.randomUUID().slice(0, 6); this.history.remember(id, t); return { id, title: t.title, project: t.project }; })) : "No thread of his has that name. Find it with threads first, then give its id.");
 	}
@@ -253,7 +258,7 @@ export class Worker {
 			if (theirs && all.some(t => at(t) === at(theirs))) return { thread: theirs }; // it knows which of several
 			if (theirs && target) throw choose([target, theirs]);
 			if (theirs && !all.length) throw choose([theirs]); // nothing has the name he said, so what the brain made of it needs his yes
-			return { thread: this.#named(said, undefined, true) };
+			return { thread: await this.#inFront(m.name, r) ?? this.#named(said, undefined, true) };
 		}
 		const to = m?.to ?? name;
 		if (to === "new") {
@@ -279,7 +284,7 @@ export class Worker {
 			return { thread: await this.#selected(r) };
 		}
 		if (!to) { const t = this.#pinned(r); return t && { thread: t }; }
-		return to === "last" || to === "worker" ? undefined : { thread: this.#named(to, undefined, true) };
+		return to === "last" || to === "worker" ? undefined : { thread: await this.#inFront(to, r) ?? this.#named(to, undefined, true) };
 	}
 
 	/** Take it out of the thread's line before the agent reads it. False once it has, and undefined when T3 can't say. */
@@ -557,7 +562,7 @@ class Channel {
 			const old = await t3.call("t3_thread_read", { ...this.#env, threadId, limit: 1, runLimit: 1 }).catch(e => { if (gone(e)) return; throw e; });
 			const t = old?.thread;
 			if (!t || t.archived) threadId = undefined;
-			if (t?.parentThreadId && !target?.side || t && !isHis(t)) throw new Error("Not his thread. Ask which of his own threads to use.");
+			if (t?.parentThreadId && !target?.side && !target?.front || t && !isHis(t)) throw new Error("Not his thread. Ask which of his own threads to use.");
 			if (target && t?.title && t.title !== target.title) this.#keep({ target: target = { ...target, title: t.title } }); // renamed since
 			if (t?.latestRunId !== expected) stale();
 			if (t?.pendingRequestCount) throw new Error("That thread has a question waiting. Answer it first.");
