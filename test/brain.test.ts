@@ -285,6 +285,14 @@ test("a T3 option he picks by place needs a click for any command, and a click o
 	b.typed("tidy"); await until(() => b.captions().includes("Delete them?")); b.say(); await until(() => asking(b)); expect(b.brain.needsClick).toBe(true);
 	b.send({ type: "choice", id: b.messages.findLast((m: any) => m.options?.length).id, n: 1 }); await until(() => b.captions().includes("Left alone.")); expect(b.brain.needsClick).toBe(false);
 });
+test("a clear request for T3 needs no click, whatever was asked before, and a click that is asked for sends what he had said", async () => {
+	const said = "The setting only hides the sidebar, so send that to the thread.", job = [call("job", { thread: "last" })];
+	const keeps = () => { const w: any = fakeWorker(); w.start = async (words: string) => { w.jobs.push(words); }; return w; }, worker = keeps(), a = app(["Delete the old one?", job, "Sent."], { worker, heard: said });
+	a.typed("tidy up"); await until(() => a.captions().includes("Delete the old one?")); a.brain.needsClick = true; a.say(); await until(() => worker.jobs.length === 1); expect(JSON.stringify(worker.jobs)).toContain("only hides the sidebar"); a.mac.close();
+	const w = keeps(), b = app([[call("ask", { question: "Click to confirm: send it?", options: ["Confirm", "Cancel"] })], job, "Sent."], { worker: w, heard: said }); b.say(); await until(() => asking(b));
+	b.send({ type: "choice", id: b.messages.findLast((m: any) => m.options?.length).id, n: 0 }); await until(() => w.jobs.length === 1);
+	expect(JSON.stringify(b.sent)).toContain("HE CLICKED: Option 1"); expect(JSON.stringify(w.jobs)).toContain("only hides the sidebar"); expect(JSON.stringify(w.jobs)).toContain("He clicked"); b.mac.close();
+});
 test("a stopped job stays on record until it has really stopped", async () => {
 	const path = `/tmp/riff-worker-${process.pid}-halt`, calls: string[] = []; let down = true, stuck = true;
 	const dir = { t3: { async call(name: string, args: any = {}) { if (/launch|send/.test(name)) launched = args.message;

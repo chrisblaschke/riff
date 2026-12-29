@@ -13,7 +13,7 @@ import { hand as run } from "./hands.ts";
 import { SITE } from "../apps/prompt.ts";
 
 type Args = Record<string, any>;
-export type Turn = { id?: string; audio?: Int16Array; typed?: string; /** What he said, once it's written down. */ heard?: string; /** It was taken for the user talking to Riff, so it can stand as his voice. */ his?: boolean; /** It was someone else, or not for Riff. */ theirs?: true; about?: string; at: number; items: any[];
+export type Turn = { id?: string; audio?: Int16Array; typed?: string; /** He picked one of the choices with a click. */ clicked?: boolean; /** What he said, once it's written down. */ heard?: string; /** It was taken for the user talking to Riff, so it can stand as his voice. */ his?: boolean; /** It was someone else, or not for Riff. */ theirs?: true; about?: string; at: number; items: any[];
 	/** What a T3 thread came back with, in full, for the chat. `items` has what Riff goes by. */ news?: { kind: string; text: string; full?: string; link?: string; options?: string[] };
 	/** Only for him to read back (chat.ts): something the bar showed, or where he started afresh. Never remembered. */ note?: string; link?: string; fresh?: true };
 /** `more` is new state to look at, such as the screen after a click. It's never kept in the conversation. */
@@ -186,6 +186,8 @@ export function stepsIn(args: string): any[] {
 	return out;
 }
 
+/** A click is the one answer nobody else in the room can give, so it has to be told apart from typing. */
+export const typing = (words: string, clicked?: boolean) => clicked ? `HE CLICKED: ${words} of your last question. That is his real click, so do what that choice says now, without asking again.` : "HE TYPES: " + words;
 /** It only finds something out, so it can go alongside others. Opening what it found is something else. */
 export const lookup = (name: string, args?: string | Args) => /^(?:read|find_page|controls|memory)$/.test(name) || /^(?:threads|history)$/.test(name) && !(typeof args === "string" ? /"open"\s*:\s*true/.test(args) : args?.open === true);
 
@@ -276,6 +278,11 @@ export class Brain {
 	/** Titles of the tabs he has open. */
 	tabs?: () => string;
 	/** What Riff asked, if its last words were a question to him. */
+	/** What he had asked for when he was given the choice he just clicked. The click alone would tell T3 nothing. */
+	clickedFor(now: Turn): string | undefined {
+		const t = this.turns.findLast(t => t !== now && !t.theirs && !t.clicked && (t.heard || t.typed) && t.items.some(x => x.name === "ask")), q = t && JSON.parse(t.items.findLast(x => x.name === "ask").arguments);
+		return t && `${t.typed ?? t.heard}\n(Riff then asked: ${JSON.stringify(q.question)} He clicked ${JSON.stringify(q.options?.[Number(now.typed?.match(/\d+/)?.[0]) - 1] ?? now.typed)}.)`;
+	}
 	get asking() { return this.askedBefore(); }
 	askedBefore(turn?: Turn): string | undefined {
 		const at = turn ? this.turns.indexOf(turn) : -1, x = this.turns.findLast((t, i) => !t.theirs && (at < 0 || i < at))?.items.findLast(x => x.type === "message" || x.name === "ask");
@@ -331,7 +338,7 @@ export class Brain {
 	#history(fast: boolean) {
 		return this.turns.flatMap(t => {
 			const parts = [text(`(${ago(t.at)}${t.about ? `; ${t.about}` : ""})`)];
-			if (t.typed) parts.push(text("HE TYPED: " + t.typed));
+			if (t.typed) parts.push(text((t.clicked ? "HE CLICKED: " : "HE TYPED: ") + t.typed));
 			// Astra spends about 50 ms on every second of old sound, on each request, so sound only goes back while there's nothing written.
 			else if (t.heard) parts.push(text((t.his === false ? "HEARD, but maybe not him, or not meant for you: " : "HE SAID: ") + t.heard));
 			else if (t.audio && !fast) parts.push(audio(t.audio));
@@ -400,7 +407,7 @@ export class Brain {
 	 *  the second hearing rules out what this one chose, for `wait` and `ignore`, which would otherwise look like doing nothing.
 	 *  `settled` waits until he has been quiet long enough for one thing in particular. */
 	async run(turn: Turn, asked: Part[] | Answer, tools: Tools, gate: Promise<unknown>, signal: AbortSignal, { phase, sure, settled }: Running = {}): Promise<Outcome> {
-		let answer = asked instanceof Answer ? asked : this.scene(asked, !!tools.bar, !turn.audio).ask(turn.audio ? [text("HE SAYS:"), audio(turn.audio)] : [text("HE TYPES: " + turn.typed)], signal, phase);
+		let answer = asked instanceof Answer ? asked : this.scene(asked, !!tools.bar, !turn.audio).ask(turn.audio ? [text("HE SAYS:"), audio(turn.audio)] : [text(typing(turn.typed!, turn.clicked))], signal, phase);
 		let { model } = answer, analyzing = false, takeaway = "";
 		let kept = false, not = "", items = answer.items as any[], screens: { item: any; size: number }[] = [], edited = false;
 		const keep = () => { if (!kept) { kept = true; this.keep(turn); } }, seen = new Map<string, number>();

@@ -1,7 +1,7 @@
 import { OWNER } from "../owner.ts";
 import { findMedia, placeMedia } from "../media.ts";
 import { Told, audio, away, reachable, text, type Part } from "../astra.ts";
-import { Brain, lookup, type Done, type Heard, type Scene, type Tools, type Turn as Said } from "./brain.ts";
+import { Brain, lookup, typing, type Done, type Heard, type Scene, type Tools, type Turn as Said } from "./brain.ts";
 import { findThreads, type Listed } from "../t3/find.ts";
 import { within } from "../t3/within.ts";
 import { recall, remembers } from "../memory.ts";
@@ -155,7 +155,7 @@ const halted = new RegExp(`^\\W*(?:(?:um+|uh+|oh|ok|okay|no|wait|actually|sorry|
 /** Asking to be left alone, and nothing else. "Ignore that" is about one thing, so the brain takes it. */
 export const leaveMe = /^\W*(?:(?:um+|uh+|ok|okay|hey|riff|rift|please|wait|sorry|hold on|hang on|just|can you|could you)\W+)*(?:ignore (?:me|us)|stop listening|don['’]?t listen|mute (?:yourself|me|(?:the|my) mic(?:rophone)?)|(?:i['’]?m|i am) (?:not talking to you|(?:talking|speaking) to (?:someone|somebody) else))(?:\W+(?:please|now|right now|for now|for a (?:bit|minute|moment|second|sec|while)|until i (?:say|call) (?:riff|your name|you)))*\W*$/i;
 const stops = (words: string) => shortcut(words) === "stop" || halted.test(words);
-export const agreeing = /^\W*(?:(?:um+|uh+|er+|oh|well|so|hmm+)\W+)*(?:y(?:es|eah|ep|up)|sure|ok(?:ay)?|go ahead|do (?:it|that)|please do|fine|correct|right|absolutely|definitely)\b/i;
+export const agreeing = /^\W*(?:(?:um+|uh+|er+|oh|well|so|hmm+)\W+)*(?:y(?:es|eah|ep|up)|sure|ok(?:ay)?|go ahead|do (?:it|that)|please do|i (?:(?:do|did|already) )*(?:confirm|agree|approve)(?:ed|d)?|fine|correct|right|absolutely|definitely)\b/i;
 
 /** His words without the noise, to tell whether two listens heard the same request. */
 const gist = (s: string) => plain(s).filter(w => !/^(?:u+[hm]+|e+r+m*|hmm+|oh|ok|okay|so|well|like|please|riff|the|a|an)$/.test(w)).join(" ");
@@ -712,7 +712,7 @@ export class MacSession {
 				}
 				const q = this.#speech.open;
 				// The label is untrusted. Pass his selection, not model-written text, as his input.
-				if (q && q.id === m.id && Number.isInteger(m.n) && q.options[m.n]) this.#typed(`Option ${m.n + 1}`);
+				if (q && q.id === m.id && Number.isInteger(m.n) && q.options[m.n]) this.#typed(`Option ${m.n + 1}`, true);
 				break;
 			}
 		}
@@ -743,7 +743,7 @@ export class MacSession {
 		return trail.slice(Math.max(0, base)).filter((p, i, a) => !i || !a[i+1] || a[i+1].ms - p.ms >= 100)
 			.map(p => ({ ms: Math.max(0, Math.round(p.ms - t.start)), at: p.at }));
 	}
-	#typed(words: string) {
+	#typed(words: string, clicked = false) {
 		const key = shortcut(words);
 		if (stops(words)) return this.#quit();
 		if (leaveMe.test(words)) return this.#muteHim();
@@ -756,7 +756,7 @@ export class MacSession {
 		if (this.brain) {
 			const hit = teaching.test(words) || !this.#which ? this.#direct(words) : undefined;
 			if (hit) return void this.#atOnce(turn, hit, words, { typed: words, points: this.#pointsFor() });
-			return void this.#think(turn, { typed: words, points: this.#pointsFor() });
+			return void this.#think(turn, { typed: words, clicked, points: this.#pointsFor() });
 		}
 		void this.#run(turn, { typed: words, points: this.#pointsFor(), recent: [] }, words).catch(() => { if (this.#turn === turn) this.#error(); });
 	}
@@ -1105,7 +1105,7 @@ export class MacSession {
 		if (like.length) console.info(`mac voice like=${Math.max(...like).toFixed(2)}`);
 		return like.length ? Math.max(...like) : this.#company ? NaN : 1;
 	}
-	async #think(turn: Turn, input: Pick<Input, "audio" | "typed" | "points">, t?: Take, tried?: { step: Step; result: Result }, own?: AbortSignal) {
+	async #think(turn: Turn, input: Pick<Input, "audio" | "typed" | "points"> & { clicked?: boolean }, t?: Take, tried?: { step: Step; result: Result }, own?: AbortSignal) {
 		const brain = this.brain!, control = this.#control;
 		const signal = AbortSignal.any([turn.abort.signal, ...(t ? [t.signal] : []), ...(own ? [own] : [])]);
 		const mine = () => this.#turn === turn && !signal.aborted;
@@ -1154,11 +1154,11 @@ export class MacSession {
 			const can = words && this.list.hints(words, view);
 			const ask = (tool?: { name: string; args: object }) => scene.ask([...look.state, ...(can ? [text("CAN DO NOW (data): menus, commands, closed dropdowns, other windows and tabs that share words with his, best first. Not everything there is: controls has the rest.\n" + can)] : []), ...h ? this.#said(h, look.names, view, input.points, tab && pointing, t!.start, turn.echo) : [...this.#pointed(view, input.points, tab && pointing),
 				...(turn.echo ? [text(`The speakers were playing your own words as he started: "${turn.echo}". If you hear those, that's you, not him.`)] : []),
-				...(input.audio ? [text("SPELLINGS (data): " + look.names.hint), text("HE SAYS:"), audio(recording())] : [text("HE TYPES: " + input.typed)])]], AbortSignal.any([signal, off.signal]), turn.times.mark as (name: string) => void, tool);
+				...(input.audio ? [text("SPELLINGS (data): " + look.names.hint), text("HE SAYS:"), audio(recording())] : [text(typing(input.typed!, input.clicked))])]], AbortSignal.any([signal, off.signal]), turn.times.mark as (name: string) => void, tool);
 			let answer = direct ? undefined : ask();
 			/** `busy` and `touched` only once it was allowed to start: what it's doing, and whether it has done anything that shows. */
 			let doing = "", calling = "", using: Record<string, any> = {}, busy = "", touched = false, did = false, unlike = false, aside: typeof this.#which, copy: Copy | undefined;
-			const now: Said = said = { audio: input.audio, typed: input.typed, heard: h?.text, at: Date.now(), items: [], about: [window?.app, address(window?.url) && URL.parse(window.url)?.host].filter(Boolean).join(", ") || undefined };
+			const now: Said = said = { audio: input.audio, typed: input.typed, ...input.clicked && { clicked: true }, heard: h?.text, at: Date.now(), items: [], about: [window?.app, address(window?.url) && URL.parse(window.url)?.host].filter(Boolean).join(", ") || undefined };
 			/** On a call other people are heard all the time. Otherwise he mutes when he isn't talking to Riff, so what it hears is his and for
 			 *  it unless both the voice and the words say not, and nothing waits seconds to find out. */
 			const guarded = this.#company;
@@ -1274,6 +1274,9 @@ export class MacSession {
 				// How it's worded doesn't matter then: there's always another way to say yes.
 				const reporting = calling === "job" && !question && heardAs.to === "riff" && (!guarded || !unlike && heardAs.voice === "his");
 				const previous = (s?: string) => reporting ? priorQuestion(s, now.heard!) : s;
+				// A whole request of his own for T3 isn't a yes to whatever was asked before, and he can take it back.
+				const own = calling === "job" && !guarded && !question && heardAs.voice === "his" && heardAs.to === "riff" && plain(now.heard).length > 5 && !agreeing.test(now.heard);
+				if (own) return;
 				// Feedback is never a yes to something else, whatever T3 or Riff last asked him.
 				const asked = calling === "job" && fed(now.heard) ? "" : [previous(turn.asked), previous(brain.askedBefore(now)), question?.question, ...question?.options ?? []].filter(Boolean).join(" ");
 				if (asked && (lasting.test(asked) || lasting.test(now.heard) || guarded && heardAs.voice !== "his" && (plain(now.heard).length <= 5 || agreeing.test(now.heard))) || guarded && notHis()) brain.needsClick = true;
@@ -1553,7 +1556,7 @@ export class MacSession {
 					// All of his words went with the first, so another would do the same work twice.
 					if (sentJob) return { out: "Already sent, with everything he said." };
 					if (lostJob) return { failed: true, out: "Not sent: it's still unclear whether the last one started." };
-					const words = now.typed ?? now.heard!, page = address(window?.url), project = tab?.project;
+					const words: string = input.clicked && brain.clickedFor(now) || (now.typed ?? now.heard!), page = address(window?.url), project = tab?.project;
 					const pic = jobPicture(words, screenshot === true, view?.pictures, this.#withSpot(input.points.at(-1)?.at, view)?.spot);
 					const data = { app: window?.app, page, project, pointer: pic?.pointer, pointing: pointing.slice(-1600) || undefined, earlier: brain.talk(now), lately: brain.recent(["did"]) };
 					const route = { page, project, thread: typeof thread === "string" ? thread : undefined, into: typeof into === "string" ? into : undefined, opened: this.#been.find(p => p.kind === "thread")?.id, shown: shownThread(control.view ?? shown), shownThen: turn.t3Shown,
