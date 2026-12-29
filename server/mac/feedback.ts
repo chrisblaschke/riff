@@ -1,5 +1,5 @@
 // "Feedback: the caption covers the button", said in any app, goes straight to the thread that looks after that app. Riff's own thread is a
-// setting. Every other app's is one he picked, once: by answering which, or with "send feedback on Jam to this thread". Kept by T3's own
+// setting. Every other app's is one he picked, once: by answering which, or with "send feedback on Sundial to this thread". Kept by T3's own
 // ids, so neither a similar title nor whatever he sent last can catch it. Apps are matched with his T3 projects by name, never by a list.
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
@@ -8,8 +8,8 @@ import { plain, Which, type Held } from "./where.ts";
 import type { Thread } from "../t3/threads.ts";
 
 export type Feedback = { kind: "send" | "what" | "status" | "pin"; /** The app he named. */ app?: string; /** What's left of his words. All of them are sent. */ text: string };
-/** `apart`: he only said "feedback", so it may be about Riff and not the app in front. */
-export type About = { key: string; name: string; apart?: boolean };
+/** `apart`: he only said "feedback", so it may be about Riff and not the app in front. `place`: he hasn't said which it is there yet. */
+export type About = { key: string; name: string; apart?: boolean; place?: string };
 export type Front = { app?: string; url?: string; title?: string; /** The folder of a site Riff is connected to. */ project?: string };
 
 const ENDS = /\b(?:never ?mind|forget (?:it|that|about it)|(?:scratch|cancel) that|don['’]?t (?:bother|send (?:it|that)|do (?:it|that)))\W*$/i;
@@ -46,20 +46,20 @@ export function feedback(said: string | undefined, known: (name: string) => bool
 	return { kind: /[\p{L}\p{N}]/u.test(text) ? "send" : "what", ...app && { app }, text: text.trim() };
 }
 
-/** What the app or page in front may be called as a project. A page on somebody else's site only counts by its address. */
-export function frontNames({ app, url, title, project }: Front) {
+/** What the app or page in front may be called as a project, and where that is. It's only a guess, so he's asked about each place once. */
+export function guesses({ app, url, title }: Front) {
 	const u = url ? URL.parse(url) : undefined, web = u && /^https?:$/.test(u.protocol), host = web ? u.hostname.replace(/^www\./, "") : "", own = /\.ts\.net$|^localhost$|^[\d.]+$/.test(host);
-	return [project?.split("/").filter(Boolean).at(-1), ...web ? own ? (title ?? "").split(/ [|·•—–-] |: /) : host.split(".").slice(0, -1) : [app]].map(s => s?.trim()).filter((s): s is string => !!s);
+	return { place: web ? u.origin : app ?? "", names: (web ? own ? (title ?? "").split(/ [|·•—–-] |: /) : host.split(".").slice(0, -1) : [app ?? ""]).map(s => s.trim()).filter(Boolean) };
 }
 
 const NOTE = (name: string) => `Feedback on ${name}, from using it. First check whether it's a duplicate of something open or already fixed, and say so if it is. Otherwise triage it, fix it, review and verify the fix, and ship it. Keep other feedback you're still working on going. Report back briefly: what was wrong and whether the fix is live.`;
-type Saved = { pins: Record<string, { name: string; thread: Thread }>; /** Apps where plain "feedback" is about Riff, by his own answer. */ riff: string[]; /** What his last feedback was about. */ last?: string };
+type Saved = { pins: Record<string, { name: string; thread: Thread }>; /** Whether "feedback" in this place is about the app that seems to be there, or about Riff: his own answer, by place and app. */ places: Record<string, string>; /** What his last feedback was about. */ last?: string };
 const at = (t?: Thread) => t && `${t.environmentId ?? ""}/${t.threadId}`;
 export class Pins {
-	#memory: Saved = { pins: {}, riff: [] };
+	#memory: Saved = { pins: {}, places: {} };
 	constructor(private path: string | null) {}
 	/** Read each time, so it can also be edited by hand. */
-	get #saved(): Saved { if (this.path) try { return { pins: {}, riff: [], ...JSON.parse(readFileSync(this.path, "utf8")) }; } catch { /* nothing yet */ } return this.#memory; }
+	get #saved(): Saved { if (this.path) try { return { pins: {}, places: {}, ...JSON.parse(readFileSync(this.path, "utf8")) }; } catch { /* nothing yet */ } return this.#memory; }
 	#save(s: Saved) {
 		this.#memory = s; if (!this.path) return;
 		mkdirSync(dirname(this.path), { recursive: true, mode: 0o700 }); writeFileSync(this.path + ".new", JSON.stringify(s, null, "\t"), { mode: 0o600 }); renameSync(this.path + ".new", this.path);
@@ -77,38 +77,43 @@ export class Pins {
 		const f = feedback(words, this.known); if (f || !words) return f;
 		const m = /^(?:the |my )?(?:(.+?) )?feedback$/i.exec(thread ?? ""); if (m && (!m[1] || this.known(m[1]) || !titled(thread!).length)) return { kind: "send", text: words, ...m[1] && { app: m[1] } };
 	}
-	/** "feedback" or "Jam feedback" as the name of a thread. By itself it's wherever his last feedback went. */
+	/** "feedback" or "Sundial feedback" as the name of a thread. By itself it's wherever his last feedback went. */
 	named(name: string) {
 		const m = /^(?:the |my )?(?:(.+?) )?feedback$/i.exec(name.trim()); if (!m) return;
-		return m[1] ? this.#thread(this.#key(m[1])) : this.#thread(this.#saved.last ?? "riff") ?? this.#thread("riff");
+		return m[1] ? this.#thread(this.#key(bare(m[1]))) : this.#thread(this.#saved.last ?? "riff") ?? this.#thread("riff");
 	}
 	/** Which app it's about: the one he named, Riff if he mentions it, or the one in front if that's one of his. Otherwise Riff. */
 	about(f: Feedback, front: Front): About {
 		const saved = this.#saved, riff = { key: "riff", name: "Riff" };
 		if (f.app) { const key = this.#key(f.app); return key === "riff" ? riff : { key, name: saved.pins[key]?.name ?? f.app }; }
 		if (/\briff\b/i.test(f.text)) return riff;
-		const name = frontNames(front).find(this.known), key = name && this.#key(name);
-		return !key || key === "riff" || saved.riff.includes(key) ? riff : { key, name: saved.pins[key]?.name ?? name, apart: true };
+		// A site Riff is connected to has its folder, which is no guess.
+		const folder = front.project?.split("/").filter(Boolean).at(-1), sure = !!folder && this.known(folder), at = sure ? { place: "project", names: [folder] } : guesses(front);
+		const name = at.names.find(this.known), key = name && this.#key(name); if (!key || key === "riff") return riff;
+		const place = `${at.place} ${key}`, told = saved.places[place]; if (told === "riff") return riff;
+		return { key, name: saved.pins[key]?.name ?? name, apart: true, ...!told && !(sure && saved.pins[key]) && { place } };
 	}
 	/** Where it goes, or the likeliest threads to ask about, once. Never a new thread. */
 	where(f: Feedback, front: Front, words: string): { thread: Thread; held: Held } {
-		const about = this.about(f, front), held = { words, note: NOTE(about.name), feedback: about }, thread = this.#thread(about.key); if (thread) return { thread, held };
+		const about = this.about(f, front), held = { words, feedback: about }, thread = this.#thread(about.key); if (thread && !about.place) return { thread, held };
 		const own = projectThreads(about.name), near = jobThreads(about.name), riff = about.key === "riff" ? undefined : this.#thread("riff");
-		const some = (own.length ? own : near.target ? [near.target] : near.choices).filter(t => at(t) !== at(riff)).slice(0, riff ? 3 : 4), names = called(some.map(threadPlace));
-		if (!some.length && !riff) throw new Error(`Nothing sent. No thread is set for feedback on ${about.name}. Tell him to open the right one in T3 and say: send feedback on ${about.name} to this thread.`);
-		throw new Which(`Which thread gets feedback on ${about.name}?`, [...some.map((thread, i) => ({ label: names[i], to: { thread } })), ...riff ? [{ label: "Riff’s own", to: { thread: riff } }] : []], held);
+		const some = (thread ? [thread] : own.length ? own : near.target ? [near.target] : near.choices).filter(t => at(t) !== at(riff)).slice(0, riff ? 3 : 4), names = called(some.map(threadPlace));
+		const offer = riff && (about.apart || some.length); if (!some.length && !offer) throw new Error(`Nothing sent. No thread is set for feedback on ${about.name}. Tell him to open the right one in T3 and say: send feedback on ${about.name} to this thread.`);
+		throw new Which(`Which thread gets feedback on ${about.name}?`, [...some.map((thread, i) => ({ label: names[i], to: { thread } })), ...offer ? [{ label: "Riff’s own", to: { thread: riff } }] : []], held);
 	}
 	/** What to call where it went. */
 	name(a: About, t: Thread) { return a.key !== "riff" && at(t) === at(this.#thread("riff")) ? "Riff" : a.name; }
+	/** What goes with his words, for whoever got it. */
+	note(a: About, t: Thread) { return NOTE(this.name(a, t)); }
 	/** It got there. What he picked is remembered, unless he gave another app's feedback to Riff just this once. */
 	sent(a: About, t: Thread) {
 		const s = this.#saved, name = this.name(a, t), toRiff = name === "Riff";
-		if (toRiff && a.key !== "riff") { if (a.apart && !s.riff.includes(a.key)) s.riff.push(a.key); }
-		else if (!this.#thread(a.key)) s.pins[a.key] = { name: a.name, thread: t };
+		if (a.place) s.places[a.place] = toRiff ? "riff" : a.key;
+		if (!(toRiff && a.key !== "riff") && !this.#thread(a.key)) s.pins[a.key] = { name: a.name, thread: t };
 		s.last = toRiff ? "riff" : a.key; this.#save(s); return name;
 	}
 	pin(app: string, thread: Thread) {
 		const s = this.#saved, key = this.#key(app), name = key === "riff" ? "Riff" : app; if (!key) throw new Error("Ask him which app that is.");
-		s.pins[key] = { name, thread }; s.riff = s.riff.filter(k => k !== key); this.#save(s); return name;
+		s.pins[key] = { name, thread }; for (const p in s.places) if (p.endsWith(" " + key)) delete s.places[p]; this.#save(s); return name;
 	}
 }

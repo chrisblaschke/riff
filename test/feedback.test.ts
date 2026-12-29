@@ -89,6 +89,18 @@ test("another app's feedback: asked once, then straight there, and by voice to a
 	const b = setup(); await b.says("Feedback on kiln timer, it's off by one."); b.mac.close(); expect(b.sent.map(s => s.to)).toEqual(["menu"]); // after a restart
 });
 
+test("what's in front is only a guess, so each place is asked about once, even with a pin", async () => {
+	const a = setup(), PAGE = { id: 6, app: "Google Chrome", url: "http://localhost:4000/report", title: "Kiln Timer | Review" };
+	a.worker.feedback.pin("Kiln Timer", { threadId: "kiln1", host: "", project: "", projectId: "", title: "Kiln timer feedback", root: "" });
+	await a.says("Feedback: the table is too wide.", PAGE); expect(a.sent).toEqual([]); expect(a.messages.findLast(m => m.options?.length).options).toEqual(["Kiln timer feedback", "Riff’s own"]);
+	a.choose(1); await until(() => a.sent.length); expect(a.sent[0].to).toBe("riff1"); expect(a.sent[0].text).toContain("Feedback on Riff, from using it"); await until(() => a.captions().includes("Feedback sent to Riff."));
+	await a.says("Feedback: the text is too small."); await a.says("Feedback on this page: too long."); await a.says("Feedback on Kiln Timer: add a bell."); expect(a.sent.map(s => s.to)).toEqual(["riff1", "riff1", "riff1", "kiln1"]);
+	const { feedback } = a.worker, about = (front: object) => feedback.about({ kind: "send", text: "x" }, front).key;
+	expect(about({ app: "Notes" })).toBe("riff"); expect(about({ app: "Google Chrome", url: "https://mail.example/", title: "Kiln Timer" })).toBe("riff"); // somebody else's page can say anything
+	expect(feedback.about({ kind: "send", text: "x" }, { url: "http://localhost:1/", project: "/code/kiln-timer" })).toEqual({ key: "kilntimer", name: "Kiln Timer", apart: true });
+	expect(() => feedback.where({ kind: "send", text: "x", app: "Quince" }, {}, "x")).toThrow("send feedback on Quince to this thread"); a.mac.close(); // Riff's isn't offered for an app he named
+});
+
 test("feedback alone asks what, and the answer is sent; how it's going reads that thread", async () => {
 	const a = setup({ rounds: [[{ type: "function_call", call_id: "j", name: "job", arguments: JSON.stringify({ thread: "feedback" }) }], "The fix is live."] });
 	await a.says("Feedback."); expect(a.sent).toEqual([]); expect(a.messages.some(m => m.question === "What’s the feedback?")).toBe(true);
@@ -107,21 +119,27 @@ test("spoken feedback waits for his exact words, and moving it to Riff's thread 
 });
 
 test("his own voice sends at once; anyone else's, or words that turn out not to be feedback, never stay sent", async () => {
-	const said = "Feedback, the kits jam.", run = async (voice: number, second: object, { wait = 60, slow = 0 } = {}) => {
+	const said = "Feedback, the hands stick.", run = async (voice: number, second: object, { wait = 60, slow = 0 } = {}) => {
 		const a = setup({ rounds: ["No."] }); ears.on = true; ears.text = said;
 		a.brain.turns.push({ at: Date.now(), his: true, audio: new Int16Array(32_000).fill(7), items: [], heard: "hello" } as any);
 		const heard = Promise.withResolvers<any>(); (a.brain as any).hear = () => heard.promise; a.slow = slow;
 		for (let i = 0; i < 110; i++) a.mac.receive(new Uint8Array(new Int16Array(320).fill(i < 70 ? voice : 0).buffer));
-		await Bun.sleep(1000); const first = a.sent.length; setTimeout(() => heard.resolve({ voice: "his", to: "riff", words: said, ...second }), wait); await Bun.sleep(wait + 700); if (!slow) a.mac.close(); return { a, first, state: a.worker.sends.last?.state };
+		await Bun.sleep(800); const first = a.sent.length; setTimeout(() => heard.resolve({ voice: "his", to: "riff", words: said, ...second }), wait); await Bun.sleep(wait + 300); if (!slow) a.mac.close(); return { a, first, state: a.worker.sends.last?.state };
 	};
 	const mine = await run(8, {}); expect([mine.first, mine.a.sent.length, mine.state]).toEqual([1, 1, "sent"]);
-	const better = await run(8, { words: "Feedback, the kits jump." }); expect(better.a.sent.map(s => /the kits (\w+)/.exec(s.text)![1])).toEqual(["jam", "jump"]);
+	const better = await run(8, { words: "Feedback, the hands jump." }); expect(better.a.sent.map(s => /the hands (\w+)/.exec(s.text)![1])).toEqual(["stick", "jump"]);
 	// The better words come while the first are still on their way to T3.
-	const during = await run(8, { words: "Feedback, the kits jump." }, { wait: 0, slow: 1500 }); expect(during.first).toBe(0);
-	await until(() => during.a.sent.length === 2); expect(during.a.sent[1].text).toContain("the kits jump"); during.a.mac.close();
+	const during = await run(8, { words: "Feedback, the hands jump." }, { wait: 0, slow: 900 }); expect(during.first).toBe(0);
+	await until(() => during.a.sent.length === 2); expect(during.a.sent[1].text).toContain("the hands jump"); during.a.mac.close();
 	for (const second of [{ words: "Feed bags are on sale." }, { voice: "else" }, { voice: "unknown", to: "other" }]) { const r = await run(8, second); expect([second, r.first, r.a.sent.length, r.state]).toEqual([second, 1, 1, "back"]); expect(r.a.captions().some(c => /wasn’t feedback|didn’t sound/.test(c))).toBe(true); }
 	for (const second of [{ voice: "else", to: "riff" }, { voice: "unknown", to: "other" }, { voice: "unknown", to: "unsure" }]) { const r = await run(9, second); expect([second, r.a.sent.length]).toEqual([second, 0]); }
 }, 30_000);
+
+test("when he switched threads while saying which one feedback goes to, he picks", async () => {
+	const a = setup(), spot = (id: string) => ({ environmentId: "local", threadId: id, title: rows.find(r => r.id === id)!.title }); let n = 0;
+	a.worker.app = { state: async () => { const s = spot(n++ ? "menu" : "other"); return { focused: true, thread: s, main: s }; }, run: async () => ({ ok: true }) } as any;
+	await a.says("Send feedback on Kiln Timer to this thread."); a.choose(1); await until(() => a.worker.feedback.named("kiln timer feedback")); a.mac.close(); expect(a.worker.feedback.named("kiln timer feedback")!.threadId).toBe("menu"); expect(a.sent).toEqual([]);
+});
 
 test("a teammate's thread never becomes the one for feedback", async () => {
 	await load({ rows: [...rows, row("hers", "Dial notes", "Shared", { by: "Sam" })], pages: [], apps: [], now }); const a = setup();
@@ -136,9 +154,9 @@ test("words heard better a moment later replace what hasn't been read, or follow
 			if (name === "t3_thread_wait") return new Promise(() => {}); if (name === "t3_queue") return {};
 			if (name === "t3_thread_send") { sent.push(a.threadId + ": " + a.message); return { threadId: a.threadId, runId: "r" + sent.length, delivery: waiting ? "queued" : "steered" }; }
 			return { thread: {}, items: [] };
-		} }, worker = new Worker({ t3, pending: async () => undefined } as any, null, 5, [1]), { thread, held } = worker.feedback.where({ kind: "send", text: "x" }, NOTES, "Feedback, the kits jam.");
-		await worker.start(held.words, {}, new AbortController().signal, held.note, { to: { thread } }); await worker.reheard(worker.sends.last!, "Feedback, the kits jump.", {});
-		expect(sent).toHaveLength(2); expect(sent[1]).toStartWith("riff1: "); expect(sent[1]).toContain("Feedback, the kits jump."); expect(sent[1]).toContain("duplicate"); expect(sent[1].includes("this one counts")).toBe(!waiting);
+		} }, worker = new Worker({ t3, pending: async () => undefined } as any, null, 5, [1]), { thread, held } = worker.feedback.where({ kind: "send", text: "x" }, NOTES, "Feedback, the hands stick.");
+		await worker.start(held.words, {}, new AbortController().signal, worker.feedback.note(held.feedback!, thread), { to: { thread } }); await worker.reheard(worker.sends.last!, "Feedback, the hands jump.", {});
+		expect(sent).toHaveLength(2); expect(sent[1]).toStartWith("riff1: "); expect(sent[1]).toContain("Feedback, the hands jump."); expect(sent[1]).toContain("duplicate"); expect(sent[1].includes("this one counts")).toBe(!waiting);
 		expect(worker.sends.all.map(r => r.state)).toEqual(["sent", waiting ? "back" : "sent"]); worker.stop();
 	}
 });

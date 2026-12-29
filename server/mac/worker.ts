@@ -314,8 +314,8 @@ export class Worker {
 	/** The better listen made out other words than what has just gone. Those replace it if it's still unread, and otherwise follow it. */
 	async reheard(r: Receipt, words: string, data: object) {
 		const thread = this.#channelOf(r)?.state.target, note = this.#previous?.receipt === r ? this.#previous.note : undefined; if (!thread) return;
-		const back = await this.#unqueue(r);
-		await this.start(words, data, AbortSignal.timeout(20_000), [!back && "This is the message just before it, heard better. It isn't another request: where they differ, this one counts.", note].filter(Boolean).join(" "), { to: { thread } });
+		const jpeg = this.#previous?.receipt === r ? this.#previous.route.jpeg : undefined, back = await this.#unqueue(r);
+		await this.start(words, data, AbortSignal.timeout(20_000), [!back && "This is the message just before it, heard better. It isn't another request: where they differ, this one counts.", note].filter(Boolean).join(" "), { to: { thread }, ...back && { jpeg } });
 	}
 	/** Undo the last send, as far as that's still possible, and say how far. */
 	async takeBack(): Promise<string> {

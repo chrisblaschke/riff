@@ -1153,7 +1153,7 @@ export class MacSession {
 			const recording = () => t && this.#mic ? this.#mic.recording(t) : input.audio!;
 			const words = h?.text ?? input.typed;
 			// What a plain request is by itself, with no need to ask the model.
-			// "Jam feedback" can also be one of the threads he was just asked to pick from.
+			// "Sundial feedback" can also be one of the threads he was just asked to pick from.
 			const picking = this.#which, fed = (words?: string, thread?: string) => { const f = tried ? undefined : this.worker?.feedback?.hear(words, thread); return f?.kind === "what" && picking && pick(words!, picking.ties) ? undefined : f; }, front = () => ({ app: window?.app, url: window?.url, title: window?.title, project: tab?.project });
 			/** "Feedback, ..." as he said it, pauses and all, or as the better listen wrote it. */
 			const opener = h && t && /\bfeedback\b/i.test(h.text) ? paused(h.words, t.audio, t.start) : words, begun = fed(opener);
@@ -1367,7 +1367,7 @@ export class MacSession {
 				opening = (async () => {
 					let happened: string;
 					if (sends) {
-						happened = await sends(which!.ties.indexOf(chosen!), signal).catch(e => { if (signal.aborted) throw e; const words = e instanceof Unsure ? "I can’t tell whether T3 got that. Check there before you send it again." : "That didn’t go through. Nothing was sent."; this.#say(words); return words; });
+						happened = await sends(which!.ties.indexOf(chosen!), signal).catch(e => { if (signal.aborted) throw e; const words = e instanceof Unsure ? "I can’t tell whether T3 got that. Check there before you send it again." : "That didn’t go through. Nothing was sent."; openFailed = true; this.#say(words); return words; });
 					} else if (go.open) {
 						this.#sentAt = 0; const place = go.open; this.#state("working", `Opening ${place.name}`);
 						const done = await openPlace(place, signal); signal.throwIfAborted(); happened = done.out;
@@ -1588,7 +1588,7 @@ export class MacSession {
 					const send = async ({ words, ...held }: Held, abort: AbortSignal, to?: To) => {
 						// From when it leaves, so he can take it back on its way. Anything he does meanwhile clears that, and the answer doesn't bring it back.
 						const was = this.#sentAt; let at = 0;
-						const sent = await this.worker!.start(words, held.data ?? data, abort, held.note ?? (typeof note === "string" ? note : undefined), { ...route, ...held.feedback && { page: undefined, project: undefined }, jpeg: held.jpeg ?? route.jpeg, to, onTarget: label => { at = this.#sentAt = Date.now(); if (!abort.aborted) this.#state("working", held.feedback && to && "thread" in to ? `Sending feedback to ${this.worker!.feedback.name(held.feedback, to.thread)}` : `Sending to ${label}`); } })
+						const sent = await this.worker!.start(words, held.data ?? data, abort, held.feedback && to && "thread" in to ? [this.worker!.feedback.note(held.feedback, to.thread), typeof note === "string" && note].filter(Boolean).join(" ") : held.note ?? (typeof note === "string" ? note : undefined), { ...route, ...held.feedback && { page: undefined, project: undefined }, jpeg: held.jpeg ?? route.jpeg, to, onTarget: label => { at = this.#sentAt = Date.now(); if (!abort.aborted) this.#state("working", held.feedback && to && "thread" in to ? `Sending feedback to ${this.worker!.feedback.name(held.feedback, to.thread)}` : `Sending to ${label}`); } })
 							.catch(e => { if (at && this.#sentAt === at && this.worker!.sends?.last?.state !== "unsure") this.#sentAt = was; throw e; });
 						if (!at || this.#sentAt === at) this.#sentAt = Date.now();
 						const about = held.feedback && to && "thread" in to ? this.worker!.feedback.sent(held.feedback, to.thread) : undefined;
@@ -1605,15 +1605,18 @@ export class MacSession {
 						asked = true; const q = f.app ? `What’s the feedback on ${f.app}?` : "What’s the feedback?";
 						void this.#speech.ask(q, [], { signal: turn.abort.signal }); return { stop: true, out: `Nothing sent yet. Asked him: ${q} If what he says next is the feedback, call job with thread '${f.app ? f.app + " " : ""}feedback'.` };
 					}
-					if (f?.kind === "pin") { const to = await this.worker.selected(route), say = `Feedback on ${this.worker.feedback.pin(f.app!, to)} goes to “${to.title}” from now on.`; this.#say(say); return { stop: true, out: say }; }
-					const give = async () => { const { thread, held } = this.worker!.feedback.where(f!, front(), words); return send({ ...held, note: [held.note, note].filter(Boolean).join(" ") }, abort, { thread }); };
+					const pin = (to: Awaited<ReturnType<Worker["own"]>>) => { const say = `Feedback on ${this.worker!.feedback.pin(f!.app!, to)} goes to “${to.title}” from now on.`; this.#say(say); return say; };
+					const give = async () => { const { thread, held } = this.worker!.feedback.where(f!, front(), words); return send(held, abort, { thread }); };
 					// Answering which one, in words only the brain could match: what he said first is what goes.
 					const only = onlyWhere(words), tie = which?.send && Date.now() - which.at < 60_000 && (only || !meant(words)) ? which.ties.indexOf((only ? pick(only, which.ties) : pick(words, which.ties) ?? pick(route.thread ?? "", which.ties))!) : -1;
-					try { await (f ? give() : tie < 0 ? send({ words }, abort) : which!.send!(tie, abort)); }
+					try {
+						if (f?.kind === "pin") return { stop: true, out: pin(await this.worker.selected(route)) };
+						await (f ? give() : tie < 0 ? send({ words }, abort) : which!.send!(tie, abort));
+					}
 					catch (e) {
 						if (e instanceof Which) { // two fit, and a wrong send can't be unread
 							const names = e.choices.map(c => c.label), one = names.length === 1, q = one ? `Do you mean ${names[0]}?` : e.message, held = e.held ?? { words };
-							this.#which = { ties: e.choices.map((c, i) => ({ kind: "thread", id: String(i), name: c.label })), at: Date.now(), by: now, send: (i, signal) => send(held.feedback && confirmed ? { ...held, words: now.heard! } : held, signal, e.choices[i].to) };
+							this.#which = { ties: e.choices.map((c, i) => ({ kind: "thread", id: String(i), name: c.label })), at: Date.now(), by: now, send: async (i, signal) => f?.kind === "pin" && "thread" in e.choices[i].to ? pin(await this.worker!.own(e.choices[i].to.thread)) : send(held.feedback && confirmed ? { ...held, words: now.heard! } : held, signal, e.choices[i].to) };
 							asked = true; void this.#speech.ask(q, one ? ["Yes", "No"] : names, { signal: turn.abort.signal });
 							return { stop: true, out: `Nothing sent yet. Asked him: ${q} ${one ? "" : names.join(", or ")}` };
 						}

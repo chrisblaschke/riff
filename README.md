@@ -30,11 +30,11 @@ This is a personal project that runs every day on one Linux server and one Mac. 
 - Agents reach Riff with [`riff-agent`](docs/riff-agent.md).
 
 ### Give feedback on your own apps
-On the Mac, in any app, start with the word: "Feedback: the caption covers the button." It goes to one fixed T3 thread at once, with your exact words, the app and page in front, and a standing request to check for duplicates, fix, verify and ship. Riff says which app it went to.
-- "Riff feedback ..." always goes to Riff's own thread. "Feedback on Jam ..." or "Jam feedback ..." goes to Jam's. Plain "feedback" goes to the app in front when it has the name of one of your T3 projects or groups, and otherwise to Riff.
-- The first time for an app, Riff asks which of its threads to use and remembers your answer. To set or change it, open the thread and say "send feedback on Jam to this thread". The answers are in `~/.local/state/riff/feedback.json`.
-- It leaves about 0.6 s after you stop talking, on the quick local listen. If the second listen makes out other words, those follow.
-- "How's my feedback going?" reads the thread the last one went to. "How's the Jam feedback going?" reads Jam's.
+On the Mac, in any app, say the word, pause, and go on: "Feedback: the caption covers the button." It goes to one fixed T3 thread at once, with your exact words, the app and page in front, and a standing request to check for duplicates, fix, verify and ship. Riff says which app it went to. Put any other way ("send that as feedback"), it goes to the same thread about two seconds later.
+- "Riff feedback: ..." always goes to Riff's own thread. "Feedback on Sundial: ..." or "Sundial feedback: ..." goes to Sundial's. Plain "feedback" is about the app in front if it has the name of one of your T3 projects or groups, and otherwise about Riff.
+- Riff asks once which thread takes an app's feedback, and once in each place whether plain "feedback" there is about that app or Riff. To set or change a thread, open it and say "send feedback on Sundial to this thread". Only your own threads can be used. The answers are in `~/.local/state/riff/feedback.json`.
+- In your own voice it leaves about 0.6 s after you stop talking, on the quick local listen. If the second listen makes out other words, those follow, and if it wasn't you or wasn't feedback, it's taken back. Any other voice waits for the second listen.
+- "How's my feedback going?" reads the thread the last one went to. "How's the Sundial feedback going?" reads Sundial's.
 
 Each project is a plain `index.html` and `style.css` in `~/riff-projects/<name>`, with one git commit per change.
 
