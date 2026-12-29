@@ -343,7 +343,7 @@ export function likely(a: Asked, n = 20): Item[] {
 	return out;
 }
 const his = (r?: Row): r is Row => !!r && !r.by && !r.archived && (!r.host || peers.includes(r.host));
-const asThread = (r: Row): Thread => ({ threadId: r.id, host: r.host, ...r.host && { environmentId: r.env }, project: r.project, projectId: r.projectId ?? "", title: r.title, root: "", link: key(r.env, r.id), settled: r.settled, ...r.by && { by: r.by }, ...r.app && { app: r.app } });
+const asThread = (r: Row): Thread => ({ threadId: r.id, host: r.host, ...(r.host || r.app) && { environmentId: r.env }, project: r.project, projectId: r.projectId ?? "", title: r.title, root: "", link: key(r.env, r.id), settled: r.settled, ...r.by && { by: r.by }, ...r.app && { app: r.app } });
 /** Threads with the title shown in T3. A long one is cut short with "…". Two can have the same one, and then only he can say which. */
 export function titled(title: string) {
 	const long = title.endsWith("…") ? title.slice(0, -1) : undefined;
@@ -351,8 +351,9 @@ export function titled(title: string) {
 }
 /** The thread T3 itself says he's on, even one too new for the list. */
 export function threadAt(t: { environmentId: string; threadId: string; title: string; project?: string; sideChat?: boolean }): Thread {
-	const id = key(t.environmentId, t.threadId), r = rows.get(id), by = (r ?? theirs.get(id))?.by; if (his(r)) return { ...asThread(r), title: t.title };
-	const near = [...rows.values()].find(r => r.env === t.environmentId);
+	const id = key(t.environmentId, t.threadId), r = rows.get(id), known = (r ?? theirs.get(id))?.by; if (his(r)) return { ...asThread(r), title: t.title };
+	// On a machine none of his threads are on, it's somebody else's.
+	const near = [...rows.values()].find(r => r.env === t.environmentId), by = known ?? (rows.size && !near ? "someone else" : undefined);
 	return { threadId: t.threadId, host: near?.host ?? "", ...!(near && !near.host) && { environmentId: t.environmentId }, project: t.project ?? "", projectId: "", title: t.title, root: "", link: id, ...t.sideChat && { side: true }, ...by && { by } };
 }
 /** Where a new thread goes, by the name of a project or a group. A group's threads are started in the project most of them are in. */

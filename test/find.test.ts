@@ -39,8 +39,13 @@ test("nothing is ever sent into a teammate's thread that was found or opened", a
 	const worker = new Worker({ t3: { call: async (name: string) => { if (/send|launch/.test(name)) sent.push(name); return { thread: {}, items: [], projects: [] }; } }, pending: async () => undefined } as any, null, 5, [1]);
 	const { sure } = await findThreads(none, {}, { query: "submarine maps", who: "Rick", sort: "created" }, signal); worker.history.remember("h1", sure!.thread);
 	await expect(worker.start("Add a harbor.", {}, signal, undefined, { thread: "h1" })).rejects.toThrow("Rik Marlow's");
-	worker.app = { state: async () => ({ thread: { environmentId: "local", threadId: "new", title: "DUDU28 submarine maps" } }) as any, run: async () => ({ ok: false, code: "nope", message: "No." }) };
-	await expect(worker.start("Tell this thread to add a harbor.", {}, signal, undefined, { thread: "here", seen: async () => ({ now: await worker.app.state(), then: await worker.app.state() }) })).rejects.toThrow("Rik Marlow's"); expect(sent).toEqual([]);
+	worker.app = { state: async () => ({ thread: { environmentId: "local", threadId: "new", title: "DUDU28 submarine maps" } }) as any, run: async id => { sent.push(id); return { ok: true }; } };
+	await expect(worker.start("Tell this thread to add a harbor.", {}, signal, undefined, { thread: "here", seen: async () => ({ now: await worker.app.state(), then: await worker.app.state() }) })).rejects.toThrow("Rik Marlow's");
+	// Nor a side chat, nor one on a machine that has none of his.
+	const front = (environmentId: string, threadId: string) => async () => { const now = { thread: { environmentId, threadId, title: "Harbor" } } as any; worker.app.state = async () => now; return { now, then: now }; };
+	await expect(worker.start("Open a side chat and ask why this is slow.", {}, signal, undefined, { thread: "side", seen: front("local", "new") })).rejects.toThrow("Rik Marlow's");
+	for (const words of ["Open a side chat and ask why this is slow.", "Tell this thread to add a harbor."]) await expect(worker.start(words, {}, signal, undefined, { thread: "here", seen: front("far", "x") })).rejects.toThrow("someone else's");
+	expect(sent).toEqual([]);
 });
 test("a fact only in a tool's output, or only in a helper's thread, is found from the thread in front, but not in a fork", async () => {
 	const step = (id: string) => ({ type: "subagent", title: id, text: "Look into it.", subagentId: "node:delegated-task:" + id, position: 2 });

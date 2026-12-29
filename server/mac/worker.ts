@@ -85,6 +85,8 @@ const personal = /\b(?:my (?:files|downloads|texts|messages|photos|pictures|phot
 const matches = (t: Thread, c: Channel) => c.state.threadId === t.threadId && c.state.target?.environmentId === t.environmentId;
 
 /** Only the destination, never screenshots or page contents, survives a restart. Old worker records are a one-channel book. */
+/** A teammate's thread can be opened and read. Nothing is ever written in it, not even a side chat. */
+const mayWrite = (t: Thread) => { if (t.by || t.app) throw new Error(`Nothing sent. That thread is ${t.by ? t.by + "'s" : "not known to be his"}, and Riff only writes in ${OWNER}'s own. Ask which of his to use.`); };
 export class Worker {
 	readonly history: History;
 	#channels: Channel[] = [];
@@ -335,6 +337,7 @@ export class Worker {
 		let on: Thread;
 		try { on = picked ?? (m.on ? this.#named(m.on, undefined, true) : await this.#selected(r)); }
 		catch (e) { if (e instanceof Which) for (const c of e.choices) if ("thread" in c.to) c.to = { side: c.to.thread }; throw e; }
+		mayWrite(on);
 		if (await this.#unqueue(wrong) === undefined) throw new Error(STUCK); signal.throwIfAborted();
 		const id = (t?: Spot | null) => t?.threadId === on.threadId && at(threadAt(t)) === at(on);
 		if (!id(now.thread) && !id(now.main)) {
@@ -403,7 +406,7 @@ export class Worker {
 		}
 		signal.throwIfAborted();
 		const target = to && "thread" in to ? to.thread : undefined, fresh = to && "fresh" in to ? to.fresh : undefined;
-		if (target?.by) throw new Error(`Nothing sent. That thread is ${target.by}'s, and Riff only writes in ${OWNER}'s own. Ask which of his to use.`);
+		if (target) mayWrite(target);
 		if (redirect && !fresh && previous!.receipt?.state !== "back" && (target ? matches(target, previous!.channel) : name !== "worker" || !previous!.channel.state.target)) throw new Error("Ask which other thread he means. Nothing resent.");
 		// Still waiting in line there: he hears one corrected message being read, not two that disagree.
 		const toLate = !!late && (target ? target.threadId === late.threadId && (target.environmentId ?? "") === (late.environmentId ?? "") : !fresh && !m && (!name || name === "last" || how === "words") && !!late.threadId && this.#channelOf(late) === before);
