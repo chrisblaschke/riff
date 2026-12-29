@@ -287,11 +287,11 @@ test("a T3 option he picks by place needs a click for any command, and a click o
 });
 test("a clear request for T3 needs no click, whatever was asked before, and a click that is asked for sends what he had said", async () => {
 	const said = "The setting only hides the sidebar, so send that to the thread.", job = [call("job", { thread: "last" })];
-	const keeps = () => { const w: any = fakeWorker(); w.start = async (words: string) => { w.jobs.push(words); }; return w; }, worker = keeps(), a = app(["Delete the old one?", job, "Sent."], { worker, heard: said });
+	const keeps = () => { const w: any = fakeWorker(); w.start = async (words: string, _d: object, _s: AbortSignal, note?: string) => { w.jobs.push(words); w.notes = note; }; return w; }, worker = keeps(), a = app(["Delete the old one?", job, "Sent."], { worker, heard: said });
 	a.typed("tidy up"); await until(() => a.captions().includes("Delete the old one?")); a.brain.needsClick = true; a.say(); await until(() => worker.jobs.length === 1); expect(JSON.stringify(worker.jobs)).toContain("only hides the sidebar"); a.mac.close();
 	const w = keeps(), b = app([[call("ask", { question: "Click to confirm: send it?", options: ["Confirm", "Cancel"] })], job, "Sent."], { worker: w, heard: said }); b.say(); await until(() => asking(b));
 	b.send({ type: "choice", id: b.messages.findLast((m: any) => m.options?.length).id, n: 0 }); await until(() => w.jobs.length === 1);
-	expect(JSON.stringify(b.sent)).toContain("HE CLICKED: Option 1"); expect(JSON.stringify(w.jobs)).toContain("only hides the sidebar"); expect(JSON.stringify(w.jobs)).toContain("He clicked"); b.mac.close();
+	expect(JSON.stringify(b.sent)).toContain("HE CLICKED: Option 1"); expect(w.jobs).toEqual([said]); expect(w.notes).toContain('He clicked "Confirm"'); b.mac.close();
 	const long = "The setting was only meant for the sidebar, so, yeah, I mean, everything else should still show up there, and the other one just hasn't been on.", v = keeps(), l = app(["Should I send that?", job, "Sent."], { worker: v, heard: long });
 	l.typed("tidy up"); await until(() => l.captions().includes("Should I send that?")); l.say(); await until(() => v.jobs.length === 1); l.mac.close();
 	for (const heard of ["Hey Riff, yes, get rid of the old one for me.", "Please go ahead and send that to them now.", "Tell the thread to delete all of the old ones."]) {

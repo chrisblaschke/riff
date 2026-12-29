@@ -1565,7 +1565,9 @@ export class MacSession {
 					// All of his words went with the first, so another would do the same work twice.
 					if (sentJob) return { out: "Already sent, with everything he said." };
 					if (lostJob) return { failed: true, out: "Not sent: it's still unclear whether the last one started." };
-					const words: string = input.clicked && brain.clickedFor(now) || (now.typed ?? now.heard!), page = address(window?.url), project = tab?.project;
+					// Riff's own question goes along as a note, so what it names isn't taken for where he wants it.
+					const picked = input.clicked ? brain.clickedFor(now) : undefined; if (picked) note = [picked.note, note].filter(Boolean).join(" ");
+					const words: string = picked?.words ?? now.typed ?? now.heard!, page = address(window?.url), project = tab?.project;
 					const pic = jobPicture(words, screenshot === true, view?.pictures, this.#withSpot(input.points.at(-1)?.at, view)?.spot);
 					const data = { app: window?.app, page, project, pointer: pic?.pointer, pointing: pointing.slice(-1600) || undefined, earlier: brain.talk(now), lately: brain.recent(["did"]) };
 					const route = { page, project, thread: typeof thread === "string" ? thread : undefined, into: typeof into === "string" ? into : undefined, opened: this.#been.find(p => p.kind === "thread")?.id, shown: shownThread(control.view ?? shown), shownThen: turn.t3Shown,
