@@ -434,6 +434,7 @@ export const machines = (away: boolean) => hosts.filter(h => away || !h.theirs);
 /** What's new on teammates' machines, as far as they answer in time. */
 export async function lookAway(ms: number) { if (Date.now() - theirsAt > 15_000) await Promise.race([others(), Bun.sleep(ms)]); }
 const people = () => [...new Map(allThreads().flatMap(r => r.person ? [[r.person.id, r.person] as const] : [])).values()];
+export const teammate = (words: string) => teammatesOne(words);
 export const teammates = () => people().filter(p => !isOwner(p.id)).map(p => p.name);
 /** Who he means by a name as it was heard: Rick is Rik, and Sam is Samuel. */
 export function whoIs(name: string): Person[] {
@@ -451,14 +452,16 @@ function teammatesOne(words: string) {
 	const names = [...words.matchAll(/\b([\p{L}]{3,})['’]s (?=(?:[\p{L}\p{N}'’-]+ ){0,5}?(?:threads?|sessions?|conversations?|agents?|one)\b)|\b(?:threads?|one) (?:by|from) ([\p{L}]{3,})/giu)].map(m => m[1] ?? m[2]);
 	return names.some(n => { const who = whoIs(n); return who.length > 0 && !who.some(p => isOwner(p.id)); });
 }
+/** Words a request is made of. They say nothing about which thread it is. */
+const COMMON = new Set("can could would should do does did done doing has have had was were been being be every everything all any some something thing things which what whats when where who whose how why title titles name called exact exactly just one ones there about into out up his her their them they he she you us me tell find thread threads conversation t3 newest latest recent most tasked with".split(" "));
 const bags = new WeakMap<Row, { name: string[]; near: string[]; about: Set<string> }>();
 /** "DUDU28" is also "DUDU", and "Boat House" also "Boathouse". */
 const spelt = (s: string) => { const t = tokens(s); return [...t, ...t.flatMap((w, i) => [.../^(\p{L}{3,})\d+$/u.exec(w)?.slice(1) ?? [], ...i ? [t[i - 1] + w] : []])]; };
 /** How much of what he said each thread has, from 0 to 1, by its title, project, group and how it began. "|" separates other wordings. */
 export function scan(query: string, all: Row[]): Map<Row, number> {
-	const out = new Map<Row, number>();
+	const out = new Map<Row, number>(), projects = new Set(all.flatMap(r => { const t = tokens(r.project); return t.length < 3 ? t : []; }));
 	for (const wording of query.split("|")) {
-		const q = [...new Set(tokens(wording))].filter(w => !SMALL.has(w) && !/^(?:threads?|t3|newest|latest|recent|most)$/.test(w)); if (!q.length) continue;
+		const q = [...new Set(tokens(wording))].filter(w => !SMALL.has(w) && !COMMON.has(w)); if (!q.length) continue;
 		const like = (w: string) => { const heard = new Map(similar(w)); return (t: string) => { let s = heard.get(t); if (s === undefined) heard.set(t, s = vocab.has(t) ? 0 : close(w, t)); return s; }; };
 		const one = q.map(like), two = q.slice(1).map((w, i) => like(q[i] + w));
 		const got = all.map(r => {
@@ -466,7 +469,9 @@ export function scan(query: string, all: Row[]): Map<Row, number> {
 			const most = (f: (t: string) => number) => Math.max(0, ...b.name.map(f), ...b.near.map(t => .9 * f(t))), pair = two.map(most);
 			return q.map((w, i) => Math.max(most(one[i]), pair[i] ?? 0, pair[i - 1] ?? 0, b.about.has(stem(w)) ? .6 : 0));
 		});
-		const weight = q.map((_, i) => Math.log(1 + all.length / (1 + got.filter(g => g[i] > .5).length))), total = weight.reduce((a, b) => a + b, 0) || 1;
+		// What it's called or whose project it is says far more than the words around it.
+		const names = new Set(tokens([...wording.matchAll(/(?<=[\p{L}\p{N},] )\p{Lu}[\p{L}\p{N}]+/gu)].join(" ")));
+		const weight = q.map((w, i) => { const n = got.filter(g => g[i] > .5).length; return Math.log(1 + all.length / (1 + n)) + (n && (names.has(w) || projects.has(w)) ? 3 : 0); }), total = weight.reduce((a, b) => a + b, 0) || 1;
 		for (const [n, r] of all.entries()) { const s = got[n].reduce((t, g, i) => t + g * weight[i], 0) / total; if (s > (out.get(r) ?? 0)) out.set(r, s); }
 	}
 	return out;

@@ -5,6 +5,7 @@ import { called, homes, jobThreads, openPlace, threadAt, threadPlace, titled } f
 import { corrects, directJob, meant, moves, Receipts, Which, type Held, type Home, type Meant, type Receipt, type To } from "./where.ts";
 import { Pins } from "./feedback.ts";
 import { t3app, type AppState, type Spot, type T3App } from "../t3/app.ts";
+import { readAhead } from "../t3/within.ts";
 import { History } from "../t3/history.ts";
 import { directory, peers, ref, type Question, type Thread } from "../t3/threads.ts";
 import { selection } from "../t3/intent.ts";
@@ -203,6 +204,8 @@ export class Worker {
 		const { target, choices } = jobThreads(name), t = target ?? (choices.length === 1 ? choices[0] : undefined); if (t) return t;
 		throw new Error(choices.length ? "Which one? " + JSON.stringify(choices.map(t => { const id = "h" + crypto.randomUUID().slice(0, 6); this.history.remember(id, t); return { id, title: t.title, project: t.project }; })) : "No thread of his has that name. Find it with threads first, then give its id.");
 	}
+	/** Starts reading what's in front of him while he's still talking. */
+	readAhead(state?: AppState) { const s = state?.thread; if (!s) return; const t = threadAt(s); void readAhead(this.call, { threadId: t.threadId, ...t.environmentId && { environmentId: t.environmentId } }).catch(() => {}); }
 	/** Where the work in front of him lives, for looking up what's remembered about it. */
 	async folder(r: Route) {
 		const t = await this.reading("here", r), t3 = this.dir.t3;

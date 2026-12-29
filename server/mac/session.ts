@@ -2,7 +2,7 @@ import { OWNER } from "../owner.ts";
 import { findMedia, placeMedia } from "../media.ts";
 import { Told, audio, away, reachable, text, type Part } from "../astra.ts";
 import { Brain, lookup, typing, type Done, type Heard, type Scene, type Tools, type Turn as Said } from "./brain.ts";
-import { findThreads, type Listed } from "../t3/find.ts";
+import { findThreads, pastWork, type Listed } from "../t3/find.ts";
 import { within } from "../t3/within.ts";
 import { recall, remembers } from "../memory.ts";
 import { called, discussion, goTo, openPlace, showT3, pick, threadPlace, warmPlaces, type Place } from "./places.ts";
@@ -502,7 +502,7 @@ export class MacSession {
 		this.#cancel(false, resumed ? "went-on" : "corrected");
 		if (!voice) this.#speech.resume();
 		const view = this.#control.current;
-		return this.#turn = { abort: new AbortController(), voice, echo, answering, browser: this.#browser(view), unseen: !view, t3: this.brain && this.worker?.app?.state(), t3Shown: shownThread(view), question: this.worker?.asked, asked: this.brain?.asking, times: new Timing() };
+		return this.#turn = { abort: new AbortController(), voice, echo, answering, browser: this.#browser(view), unseen: !view, t3: this.brain && this.worker?.app?.state().then(s => { this.worker?.readAhead?.(s); return s; }), t3Shown: shownThread(view), question: this.worker?.asked, asked: this.brain?.asking, times: new Timing() };
 	}
 	#browser(view: View | undefined) {
 		if (!chrome(view)) return;
@@ -1152,10 +1152,11 @@ export class MacSession {
 			};
 			const direct = this.worker && !tried && whole(words);
 			const can = words && this.list.hints(words, view);
-			const ask = (tool?: { name: string; args: object }) => scene.ask([...look.state, ...(can ? [text("CAN DO NOW (data): menus, commands, closed dropdowns, other windows and tabs that share words with his, best first. Not everything there is: controls has the rest.\n" + can)] : []), ...h ? this.#said(h, look.names, view, input.points, tab && pointing, t!.start, turn.echo) : [...this.#pointed(view, input.points, tab && pointing),
+			const past = (words?: string) => this.worker && !tried && !question ? pastWork(words) : undefined;
+			const ask = (tool?: { name: string; args: object }[]) => scene.ask([...look.state, ...(can ? [text("CAN DO NOW (data): menus, commands, closed dropdowns, other windows and tabs that share words with his, best first. Not everything there is: controls has the rest.\n" + can)] : []), ...h ? this.#said(h, look.names, view, input.points, tab && pointing, t!.start, turn.echo) : [...this.#pointed(view, input.points, tab && pointing),
 				...(turn.echo ? [text(`The speakers were playing your own words as he started: "${turn.echo}". If you hear those, that's you, not him.`)] : []),
 				...(input.audio ? [text("SPELLINGS (data): " + look.names.hint), text("HE SAYS:"), audio(recording())] : [text(typing(input.typed!, input.clicked))])]], AbortSignal.any([signal, off.signal]), turn.times.mark as (name: string) => void, tool);
-			let answer = direct ? undefined : ask();
+			let answer = direct ? undefined : ask(past(words));
 			/** `busy` and `touched` only once it was allowed to start: what it's doing, and whether it has done anything that shows. */
 			let doing = "", calling = "", using: Record<string, any> = {}, busy = "", touched = false, did = false, unlike = false, aside: typeof this.#which, copy: Copy | undefined;
 			const now: Said = said = { audio: input.audio, typed: input.typed, ...input.clicked && { clicked: true }, heard: h?.text, at: Date.now(), items: [], about: [window?.app, address(window?.url) && URL.parse(window.url)?.host].filter(Boolean).join(", ") || undefined };
@@ -1680,7 +1681,7 @@ export class MacSession {
 				await gate; const f = fed(words); if (f?.kind === "send" && mine()) this.#state("working", `Feedback for ${this.worker!.feedback.about(f, front()).name}…`);
 				if (!quick()) await Promise.race([hearing, Bun.sleep(2000)]); signal.throwIfAborted();
 				const exact = now.typed ?? (confirmed ? now.heard : f && h?.text), first = whole(exact);
-				answer = ask(first);
+				answer = ask(first ? [first] : past(exact));
 			}
 			const r = await brain.run(now, answer, tools, gate, AbortSignal.any([signal, off.signal]), { phase: turn.times.mark as (name: string) => void, settled: async (name, args) => { await settled(name, args); if (name !== "look" && !lookup(name, args)) await mayAct(); }, sure: async dropped => {
 				if (tookBack.test(now.heard ?? now.typed ?? "")) return false;

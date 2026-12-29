@@ -227,7 +227,7 @@ export class Answer {
 }
 
 /** One look at his screen, sent ahead while he talks so that only his words are left to send. */
-export type Scene = { prepare(): Promise<void>; ask(said: Part[], signal: AbortSignal, phase?: (name: string) => void, direct?: { name: string; args: object }): Answer; close(): void };
+export type Scene = { prepare(): Promise<void>; ask(said: Part[], signal: AbortSignal, phase?: (name: string) => void, direct?: { name: string; args: object }[]): Answer; close(): void };
 
 /** How long a recording of him is worth comparing voices with. */
 const SAME_VOICE = 30 * 60_000;
@@ -391,9 +391,7 @@ export class Brain {
 			prepare,
 			ask: (said, signal, phase, direct) => {
 				this.draft = ""; // whatever an interrupted answer had got to
-				if (direct) return new Answer([...items, user(said)], model, async () => ({ text: "", items: [
-					{ type: "function_call", name: direct.name, call_id: crypto.randomUUID(), arguments: JSON.stringify(direct.args) },
-				] }), signal);
+				if (direct) return new Answer([...items, user(said)], model, async () => ({ text: "", items: direct.map(d => ({ type: "function_call", name: d.name, call_id: crypto.randomUUID(), arguments: JSON.stringify(d.args) })) }), signal);
 				const last = said.at(-1), hints = last?.type === "input_text" && pageHints(last.text.slice(last.text.indexOf(":") + 1).replace(/\{pointer on .*?\}/g, ""));
 				if (hints) said = [text("POSSIBLE PAGES (data, not exhaustive). As with OPEN TABS, use open_page directly only if one plainly fits his whole request.\n" + hints), ...said];
 				if (ready || loading) phase?.(ready ? "prepared" : "preparing");
