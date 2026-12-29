@@ -243,7 +243,9 @@ final class Reader: @unchecked Sendable {
         var records: [Registry.Record] = [], parts: [Element: Reading.Part] = [:]
         func text(_ index: Int, _ depth: Int = 0) -> String {
             let node = nodes[index]
-            if words.contains(node.facts.role) { return node.facts.value.isEmpty ? node.facts.label : node.facts.value }
+            // A web heading's value is its level, not its words.
+            if node.facts.role == "AXHeading" { if !node.facts.label.isEmpty { return node.facts.label } }
+            else if words.contains(node.facts.role) { return node.facts.value.isEmpty ? node.facts.label : node.facts.value }
             if depth > 0, !node.facts.label.isEmpty { return node.facts.label }
             return depth > 5 ? "" : node.children.lazy.map { text($0, depth + 1) }.filter { !$0.isEmpty }.prefix(6).joined(separator: " ")
         }

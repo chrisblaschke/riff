@@ -129,6 +129,13 @@ export class Control {
 		const r = await this.#call({ message: "draw", marks, seconds: steps ? 30 : 10 }, signal);
 		return r.drawn === marks.length ? undefined : String(r.error ?? "The Mac couldn't draw it.").slice(0, 300);
 	}
+	/** Words written beside things, in the page's empty space. A note about something out of view scrolls there once he has read the others. */
+	async note(marks: object[], quick: boolean, signal: AbortSignal): Promise<{ drawn: number; error?: string }> {
+		const r = await this.#call({ message: "note", marks, quick }, signal);
+		return { drawn: Number(r.drawn) || 0, ...r.error && { error: String(r.error).slice(0, 600) } };
+	}
+	/** Takes the notes down once he has had time to read them. */
+	async finishNotes(quick: boolean, signal: AbortSignal) { await this.#call({ message: "clear", read: true, quick }, signal).catch(() => {}); signal.throwIfAborted(); }
 	/** Everything in a window, scrolled out of view or not. */
 	async whole(at: { app?: string; window?: number }, signal: AbortSignal) { return await this.#call({ message: "list", ...at }, signal) as Record<string, any>; }
 	/** The second listen, which can still say it wasn't him. His click isn't acted on before that's in. */

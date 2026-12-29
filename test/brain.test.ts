@@ -35,6 +35,8 @@ function app(rounds: Round[], { does = () => "done" as any, page, worker, heard 
 		if (m.call.message === "see") { const window = { ...state.front }; if (m.call.address) return app.delay ? void setTimeout(() => answer({ window, address: true }), app.delay) : answer({ window, address: true }); answer({ window, complete: true, controls: state.controls }); }
 		if (m.call.message === "look") answer({ pictures: [] });
 		if (m.call.message === "draw") answer({ drawn: m.call.marks.length });
+		if (m.call.message === "note") answer({ drawn: m.call.marks.length });
+		if (m.call.message === "clear" && m.call.read) answer({ cleared: true });
 		if (m.call.message === "do") { batches.push(m.call.steps); const status = does(batches.length); if (status !== "lost") answer({ status, left: 0, outcomes: [{ step: 0, status, ...(status === "needs approval" && { approval: "tok" }) }] }); }
 	}, undefined, async () => undefined, websites, brain, worker);
 	let gen = 1; const send = (m: object) => mac.receive(JSON.stringify({ gen, ...m }));
@@ -548,19 +550,14 @@ test("a final explained highlight doesn't end a walkthrough in silence", async (
 	const result = await b.run({ typed: "Give me a tour", at: 0, items: [] }, [], { draw: async () => ({ out: "Drawn." }) }, Promise.resolve(), new AbortController().signal);
 	expect(result.say).toBe(explain);
 });
-test("a Chrome tour rejects a guessed rectangle and silent circles, then labels the live example", async () => {
-	const on = "k2", explain = "Same first 99 games, scoring per 36 minutes";
-	const a = app([
-		[call("draw", { shapes: [{ shape: "box", on: { picture: "p435", x: 755, y: 251 }, width: 210, height: 36 }] })],
-		[call("draw", { shapes: [{ shape: "circle", on }] })],
-		[call("draw", { shapes: [{ shape: "box", on }], explain })],
-		"Both players now use the same career window.",
-	]);
-	a.state.controls[1] = 'k2 button "Luka vs Flagg first 99 games per 36" [1460,460 250x32]';
-	a.view(2); a.typed("Give me a tour of what search can do");
-	await until(() => a.sent.length === 4);
-	expect(a.messages.filter(m => m.call?.message === "draw").map(m => m.call.marks)).toEqual([[{ shape: "box", on }, { shape: "text", on, text: explain }]]);
-	expect(a.outs().slice(0, 2).every(o => o.startsWith("Not drawn."))).toBe(true);
+test("notes go on the page as they're written, and are read before the next step", async () => {
+	const a = app([[call("draw", { quick: true, notes: [{ on: "k1", text: "Keeps your work" }, { on: "k2", text: "Goes on" }, { on: "here", text: "Nowhere" }] }), call("mac", { steps: [{ act: "click", on: "k2" }], last: true })]]);
+	a.typed("You have 30 seconds, show me everything this app can do with annotations");
+	await until(() => a.batches.length === 1);
+	const sent = a.messages.map(m => m.call).filter(c => /^(?:note|clear|do)$/.test(c?.message));
+	expect(sent.map(c => c.message).slice(-3)).toEqual(["note", "clear", "do"]);
+	expect(sent.at(-3)).toEqual({ message: "note", quick: true, marks: [{ shape: "text", on: "k1", text: "Keeps your work" }, { shape: "text", on: "k2", text: "Goes on" }] });
+	expect(sent.at(-2)).toEqual({ message: "clear", read: true, quick: true });
 	a.mac.close();
 });
 test("a PR review can switch to Astra in place without launching a worker", async () => {
@@ -819,7 +816,7 @@ const straight = (brain: any, tools: any, more = {}) => brain.run({ typed: "x", 
 
 test("steps are read out of a call that isn't finished", () => {
 	expect(stepsIn('{"steps":[{"act":"click","on":{"find":"a}]"}},{"act":"type","te')).toEqual([{ act: "click", on: { find: "a}]" } }]);
-	expect(stepsIn('{"last":true,"steps":[{"act":"click"}]}')).toHaveLength(1); expect(stepsIn('{"note":[{}]')).toEqual([]);
+	expect(stepsIn('{"last":true,"steps":[{"act":"click"}]}')).toHaveLength(1); expect(stepsIn('{"quick":true,"notes":[{"on":"k1","text":"One"},{"on":"k2","te')).toEqual([{ on: "k1", text: "One" }]); expect(stepsIn('{"note":[{}]')).toEqual([]);
 });
 test("each step runs as it's written, once", async () => {
 	const did: any[] = []; let finish!: () => void;

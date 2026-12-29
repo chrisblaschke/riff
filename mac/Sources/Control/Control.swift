@@ -33,6 +33,7 @@ final class Control: @unchecked Sendable {
         var steps: [Step]?, ifBusy: String?, perMinute: Double?, keepGoing: Bool?                          // do
         var token: String?                                                                   // test builds
         var marks: [Mark]?, seconds: Double?                                                               // draw
+        var quick: Bool?, read: Bool?                                                                      // note, clear
     }
 
     func handle(_ data: Data, from caller: Caller) -> Data {
@@ -109,7 +110,10 @@ final class Control: @unchecked Sendable {
             guard !Safety.isSecure(window.pid) else { throw Refusal("Riff doesn't list what's in \(window.app).") }
             guard allows(caller, window.pid) else { throw Refusal("The test tool may not read that.") }
             guard let reading = reader.read(window, limit: 3000, milliseconds: 1500, everything: true, keep: false) else { throw Refusal("\(window.app) doesn't describe this window. Use a picture.") }
-            return live.describe(reading, window)
+            // In reading order with its headings and rows, to explain a whole page without scrolling through it first.
+            var described = live.describe(reading, window)
+            described["outline"] = reading.records.filter { $0.facts.role != kAXCellRole && ($0.facts.role != kAXStaticTextRole || $0.text.count > 24) }.prefix(500).map { "\($0.id) \($0.facts.role.dropFirst(2).lowercased()) \(Registry.quote($0.text))" }
+            return described
         case "at":
             let point = m.x.flatMap { x in m.y.map { CGPoint(x: x, y: $0) } } ?? CGEvent(source: nil)?.location ?? .zero
             guard let found = reader.control(at: point) else { throw Refusal("Nothing there describes itself. Use a picture.") }
@@ -177,7 +181,12 @@ final class Control: @unchecked Sendable {
             let shapes = try (m.marks ?? []).map(shape)
             Overlay.shared.draw(shapes, seconds: m.seconds)
             return ["drawn": shapes.count]
+        case "note":
+            if Overlay.shared.isAsking { throw Refusal("The user is being asked to approve something. Nothing can be drawn until he answers.") }
+            guard caller == .riff else { throw Refusal("The test tool can't draw.") }
+            return try note(m.marks ?? [], quick: m.quick == true, stops)
         case "clear":
+            if m.read == true, !finishReading(quick: m.quick == true, guiding.value, stops) { return ["cleared": true] }
             guiding.change { $0 += 1 }
             Overlay.shared.clear()
             return ["cleared": true]
@@ -214,22 +223,115 @@ final class Control: @unchecked Sendable {
     /// The session is over: no live pictures, and none kept.
     func rest() { guiding.change { $0 += 1 }; camera.forget() }
 
-    /// Where a control is, once what's on screen there has been checked to be that control.
-    private func spot(_ id: String) throws -> CGRect {
+    /// Where a control is, once what's on screen there has been checked to be that control. For `reading`, a clear layer over the whole page doesn't matter,
+    /// such as an ad's or Riff's own page ink. He sees through it.
+    private func spot(_ id: String, tries: Int = 3, reading: Bool = false) throws -> CGRect {
         guard let record = reader.registry[id] else { throw Refusal("\(id) is gone.") }
         var wrong = "\(id) is gone."
-        for attempt in 0..<3 {
+        for attempt in 0..<tries {
             if attempt > 0 { Signals.shared.wait(0.12) }
             reader.freshen(record.pid, record.facts.center)
             guard let (facts, children) = Facts.read(record.element) else { continue }
             guard facts.role == record.facts.role, facts.label == record.facts.label else { wrong = "\(id) is now something else: \(Registry.quote(reader.name(facts, children)))."; continue }
-            guard facts.frame.width > 0, facts.frame.height > 0, let window = Window.find(record.window) else { wrong = "\(id) isn't on the screen."; continue }
+            // Chrome gives what's scrolled away a sliver at the window's edge.
+            guard facts.frame.width > 0, facts.frame.height > (reading ? 7 : 0), let window = Window.find(record.window) else { wrong = "\(id) isn't on the screen."; continue }
             let seen = facts.frame.intersection(window.frame), middle = CGPoint(x: seen.midX, y: seen.midY)
             guard !seen.isNull, window.onScreen, let top = Window.top(at: middle), top.pid == record.pid else { wrong = "\(id) \(Registry.quote(record.text)) is covered or off the screen. Show him how to get to it instead."; continue }
-            if let hit = hands.control(at: middle, in: window), !hands.related(hit, record.element) { wrong = "Something else is on top of \(id) \(Registry.quote(record.text))."; continue }
+            if let hit = hands.control(at: middle, in: window), !hands.related(hit, record.element), !(reading && clear(hit, over: window)) { wrong = "Something else is on top of \(id) \(Registry.quote(record.text))."; continue }
             return seen
         }
         throw Refusal(wrong)
+    }
+
+    private func clear(_ element: Element, over window: Window) -> Bool {
+        guard let (facts, children) = Facts.read(element) else { return false }
+        return [kAXGroupRole, kAXImageRole].contains(facts.role) && facts.label.isEmpty && children.isEmpty && facts.frame.width > window.frame.width * 0.8 && facts.frame.height > window.frame.height * 0.6
+    }
+
+    // MARK: Notes on the screen
+
+    /// Until he has read what's there. False when he stopped it or something else took its place.
+    private func finishReading(quick: Bool, _ mine: Int, _ stops: Int) -> Bool {
+        while guiding.value == mine, Watch.shared.stops == stops {
+            let left = Overlay.shared.read(quick: quick) - now()
+            if left <= 0 { return true }
+            Signals.shared.wait(min(0.1, left))
+        }
+        return false
+    }
+    /// Writes each note beside its subject. One about something scrolled out of view waits until he has read the others, then goes there.
+    private func note(_ marks: [Mark], quick: Bool, _ stops: Int) throws -> [String: Any] {
+        guard !marks.isEmpty else { throw Refusal("Say what the notes are about.") }
+        var wrong: [String] = [], picture: Picture?, drawn = 0, moved = false
+        for mark in marks {
+            guard case .id(let id)? = mark.on, let text = mark.text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { wrong.append("A note needs a control id and its words."); continue }
+            guard let record = reader.registry[id] else { wrong.append("\(id) is gone."); continue }
+            let mine = guiding.value
+            // He has gone to something else, so there's no use trying the rest.
+            guard let window = Window.find(record.window), Window.top(at: CGPoint(x: window.frame.midX, y: window.frame.midY))?.pid == window.pid else { wrong.append("Another window is in front of it."); break }
+            do {
+                var at: CGRect
+                if let here = try? spot(id, tries: 1, reading: true) { at = here } else {
+                    guard finishReading(quick: quick, mine, stops) else { throw Refusal("Stopped.") }
+                    Overlay.shared.clear()
+                    try bring(record)
+                    (picture, moved) = (nil, true)
+                    at = try spot(id, reading: true)
+                }
+                guard let window = Window.find(record.window), let display = Camera.displays().first(where: { CGDisplayBounds($0).contains(CGPoint(x: at.midX, y: at.midY)) }) else { throw Refusal("\(id) isn't on a screen.") }
+                if picture?.display != display { picture = try camera.display(display, after: moved ? now() - 0.02 : 0) }
+                // A long row or block: point at where it starts, not its middle.
+                if at.height > 90 { at.size.height = 60 }
+                let p = picture!, blank = Blank(pixels: p.pixels, width: p.width, height: p.height, row: p.row, scale: p.scale, origin: p.origin, covered: Overlay.shared.covered)
+                guard guiding.value == mine, Watch.shared.stops == stops else { throw Refusal("Stopped.") }
+                let first = Overlay.shared.read(quick: true) == 0
+                Overlay.shared.note(text, on: at, in: window.frame, blank, color: mark.color.map { Overlay.color($0) }, quick: quick)
+                drawn += 1
+                if first { follow(record, at, window) }
+            } catch let refusal as Refusal {
+                wrong.append(refusal.why)
+                if refusal.why == "Stopped." { break }
+            }
+        }
+        var reply: [String: Any] = ["drawn": drawn]
+        if !wrong.isEmpty { reply["error"] = wrong.joined(separator: " ") }
+        return reply
+    }
+    /// Scrolls it into view, near the top, so what comes after it is on the same screen.
+    private func bring(_ record: Registry.Record) throws {
+        guard let window = Window.find(record.window), window.onScreen else { throw Refusal("\(record.id) isn't on the screen.") }
+        func still() -> CGRect? {
+            var last = CGRect.null
+            let end = now() + 1.2
+            while now() < end {
+                Signals.shared.wait(0.06)
+                reader.freshen(record.pid, CGPoint(x: window.frame.midX, y: window.frame.midY))
+                guard let frame = Facts.read(record.element)?.facts.frame else { return nil }
+                if frame == last, frame.height > 2 { return frame }
+                last = frame
+            }
+            return last.isNull ? nil : last
+        }
+        guard record.element.perform("AXScrollToVisible") == .success, let frame = still() else { throw Refusal("\(record.id) \(Registry.quote(record.text)) can't be scrolled to. Scroll there first.") }
+        let away = frame.minY - (window.frame.minY + window.frame.height * 0.24)
+        guard abs(away) > 60, reader.isWeb(record.pid) else { return }
+        let middle = CGPoint(x: window.frame.midX, y: window.frame.midY)
+        Input.wheel(0, Int32(max(-4000, min(4000, away))), at: middle, route: .window(record.pid, window.id, window.frame.origin))
+        _ = still()
+    }
+    /// Notes about something that has moved or gone are wrong, so they go too.
+    private func follow(_ record: Registry.Record, _ frame: CGRect, _ window: Window) {
+        let mine = guiding.value
+        DispatchQueue.global(qos: .utility).async { [self] in
+            var misses = 0
+            while guiding.value == mine, Overlay.shared.read(quick: true) > 0 {
+                Thread.sleep(forTimeInterval: 0.15)
+                guard let now = Facts.read(record.element)?.facts.frame.intersection(window.frame), !now.isNull, abs(now.minY - frame.minY) < 8, abs(now.minX - frame.minX) < 8,
+                      let top = Window.top(at: CGPoint(x: now.midX, y: now.midY)), top.id == window.id else { misses += 1; if misses > 1 { break }; continue }
+                misses = 0
+            }
+            if misses > 1, guiding.value == mine { Overlay.shared.clear() }
+        }
     }
 
     // MARK: Showing him the way

@@ -39,7 +39,10 @@ const TOOLS = [
 	tool("photos", "Find his own photos and clips on his Mac, newest first, and see them. For putting one on the website: use its id as the address in page, like attr @12 src=\"photo:m3\", and Riff copies it into the project.", { from: { type: "string", enum: ["messages", "photos", "downloads", "desktop", "movies", "screenshots"], description: "Where he said it is. photos is his camera roll. Leave out to look everywhere." }, who: { type: "string", description: "Who sent it, or part of the file's name" }, kind: { type: "string", enum: ["photo", "clip"] }, when: { type: "string", description: "Only that day or month: 2026-12-28 or 2026-12" }, skip: { type: "number", description: "12 to see the next twelve" } }, []),
 	tool("open_page", "Show a web page in his Chrome. Switches to the tab if it's already open.", { page: { type: "string", description: "Its id, like w3k9x2a, from OPEN TABS or find_page, or a full web address. chat is your own chat page." }, screen: { type: "string", enum: ["left", "middle", "right", "top", "bottom", "main"], description: "Only if he names a screen or monitor. Opens it there in a window of its own." }, last }, ["page"]),
 	tool("bar", "Bring your own bar to him, on the screen he names. Without one it comes to the screen his pointer is on and follows it from then on.", { screen: { type: "string", enum: ["left", "middle", "right", "top", "bottom", "main"] }, last }, []),
-	tool("draw", "Highlight a real control on his current screen. For a walkthrough, mark one control and explain what just changed.", { shapes: list({ type: "object" }), explain: { ...s, description: "Short callout attached to the highlighted control. Required for tours." }, visual: { type: "boolean", description: "Only for non-control visuals like a chart or photo, never a button, field or link." }, last }, ["shapes"]),
+	tool("draw", "Write on his screen. notes explain a page, app or result: each is a few words written in the empty space beside the thing it's about. shapes point at something.", {
+		quick: { type: "boolean", description: "Put it first. He gave a time limit or wants it fast, so notes stay up for less time" },
+		notes: list({ type: "object", properties: { on: { ...s, description: "A control id like k12, on screen or not" }, text: { ...s, description: "2 to 8 plain words" } }, required: ["on", "text"] }),
+		shapes: list({ type: "object" }), explain: { ...s, description: "With one shape: a short caption for it." }, visual: { type: "boolean", description: "Only for non-control visuals like a chart or photo, never a button, field or link." }, last }, []),
 	tool("bash", `Run a shell command on ${HOST} in ${ROOT.replace(homedir(), "~")}, for up to 60 seconds.${MAC && ` \`ssh ${MAC}\` reaches the Mac.`}`, { command: s, doing: { type: "string", description: "What this is for, in 3 to 6 plain words he may hear, like: Checking the server logs" } }, ["command"]),
 	tool("read", `Read a text file on ${HOST}.`, { path: s, offset: { type: "number" }, limit: { type: "number" } }, ["path"]),
 	tool("edit", `Replace one exact piece of text in a file on ${HOST}.`, { path: s, old: s, new: s }),
@@ -128,8 +131,12 @@ ${RISKY}
 - Apps are named as in APPS. Ignore spacing and case. If two fit equally, ask. A field, button or box he names without its app is in the window in front, if that has one.
 - Type what he dictates word for word, every "and" and hyphen included, with nothing added. A sentence starts with a capital, but leave off a full stop at the very end. Never send a draft unless he said to. If he takes back what you typed, remove only those words and leave his own.
 - When guiding him, draw on the display showing the target, not the pointer or the thread where he started. After navigation look again, check the window and display, then use a control or picture from that display. Never reuse pixel positions from another monitor.
-- A tour, demo, or “show me what it can do” means demonstrate, not just point. Run a concrete reversible example in the app, read the actual result, then vary one condition and explain the difference. For search show the query, what it resolved to and what he can verify or change. If he asks how it compares, show a specific advantage you can substantiate; don't invent a competitor's limits. Never submit a message, purchase or irreversible action as a demo.
-- In a walkthrough use one draw per result with explain: a short takeaway anchored to the control, and speak the result before moving on. Never leave a silent pile of circles or finish with a list of prompts. Don't race ahead to the next screen. Use the current FRONT k ID of the exact example button, field or result. Chrome UI cannot be marked by guessed pixels or w IDs. Width is stroke thickness, not box size. Only for non-control content (e.g. a chart) use visual:true with a current picture.
+- To explain, tour, demo or annotate what's on his screen, write notes with draw: {"notes":[{"on":"k12","text":"Ask in plain English"},{"on":"k30","text":"Drop blowouts and Flagg wins 25–20"}]}. Riff places them, draws the lines and writes them one after another while you're still writing the call, so start straight away and put them in reading order.
+- 3 to 6 notes a screen, 2 to 8 words each. Say what it does for him, or the finding it shows, not just its name. Quote numbers exactly as they are on the screen. Use the id of the exact field, heading, row or button. Never a picture spot.
+- A note may be about something scrolled out of view: Riff lets him read what's up, scrolls there and carries on. So a whole page is one draw after another, with no scroll steps. For what's below, call controls with scrolled:true and no words in the same response as the first draw, then write the rest from what it returns, top to bottom, every main section once.
+- Show it working as well: after the notes, one or two mac steps he can see and undo, such as running an example, then notes on what changed. Then put back what you changed, in the last mac call: the setting, the text you typed, the page you left. Notes come down by themselves once read, before the next step. Never submit a message, purchase or irreversible action as a demo. If he asks how it compares, show a specific advantage you can substantiate; don't invent a competitor's limits.
+- If he gives a time, use quick:true and fill it: about 4 notes every 3 seconds. Notes speak for themselves, so end with at most one short sentence.
+- shapes: Chrome UI can't be marked by guessed pixels or w IDs. Width is stroke thickness, not box size. Only for non-control content (e.g. a chart) use visual:true with a current picture.
 - When he asks where something is or how he can do it himself, draw instead of doing it. Any other question about what's on the screen: just answer, with no drawing or steps first. Shapes: {"shape":"circle","on":"k617"}, or for a menu item {"shape":"circle","on":{"menu":["File","Export"],"app":"..."}}, or for a choice in a closed dropdown {"shape":"circle","on":"k12","then":"Large"}: these two circle the next step as he does each one. Only circle what you know is there. Also box, underline, arrow (from, on), text (text).
 
 # WEBSITE OPERATIONS
@@ -178,9 +185,9 @@ async function again<T>(go: () => Promise<T>, signal: AbortSignal, may = () => t
 	}
 }
 
-/** The steps that are complete in a Mac call that's still being written. */
+/** The steps, or the notes to draw, that are complete in a call that's still being written. */
 export function stepsIn(args: string): any[] {
-	const from = /^\s*\{\s*(?:"last"\s*:\s*(?:true|false)\s*,\s*)?"steps"\s*:\s*\[/.exec(args)?.[0].length, out: any[] = [];
+	const from = /^\s*\{\s*(?:"(?:last|quick)"\s*:\s*(?:true|false)\s*,\s*)*"(?:steps|notes)"\s*:\s*\[/.exec(args)?.[0].length, out: any[] = [];
 	if (!from) return out;
 	for (let i = from, depth = 0, open = 0, quoted = false; i < args.length; i++) {
 		const c = args[i];
@@ -222,7 +229,7 @@ export class Answer {
 	async *pieces(signal: AbortSignal): AsyncGenerator<{ c: Calling; n: number; steps?: any[] }> {
 		for (let n = 0, sent = 0; ;) {
 			signal.throwIfAborted(); // what's already here isn't started once he has stopped it
-			const c = this.calls[n], steps = c?.name === "mac" && !c.whole ? stepsIn(c.args).slice(sent) : [];
+			const c = this.calls[n], steps = (c?.name === "mac" || c?.name === "draw") && !c.whole ? stepsIn(c.args).slice(sent) : [];
 			if (c?.whole) { yield { c, n: sent }; n++; sent = 0; }
 			else if (steps.length) { yield { c, n: sent, steps }; sent += steps.length; }
 			else if (this.error) throw this.error;
@@ -457,7 +464,8 @@ export class Brain {
 					}
 					a.c = c;
 					// Nothing after a failure: the next step may have counted on it, and two edits to one file mustn't overlap.
-					if (steps) { a.item.arguments = JSON.stringify({ steps: [...n ? JSON.parse(a.item.arguments).steps : [], ...steps] }); if (!halted) await now(a, { steps }, "more"); continue; }
+					const many = c.name === "draw" ? "notes" : "steps", quick = many === "notes" && /^\s*\{[^[]*"quick"\s*:\s*true/.test(c.args) && { quick: true };
+					if (steps) { a.item.arguments = JSON.stringify({ ...quick, [many]: [...n ? JSON.parse(a.item.arguments)[many] : [], ...steps] }); if (!halted) await now(a, { ...quick, [many]: steps }, "more"); continue; }
 					let args: Args; try { args = JSON.parse(c.args); } catch { if (!n) a.item.arguments = "{}"; a.outs.push(Promise.resolve({ out: "Failed: that wasn't valid.", failed: true })); halted = true; continue; }
 					// A job gets his whole request. A successful handoff needs no extra round to announce it.
 					a.item.arguments = c.args; a.last = args.last === true || c.name === "ask" || c.name === "job";
@@ -469,7 +477,7 @@ export class Brain {
 						a.outs.push(Promise.resolve({ out: "Continue the analysis here as GPT-6.3 Astra. You have the same screen and tools. No worker was started; do not redo prior steps." }));
 					}
 					else if (c.name === "ask") { await settled?.("ask", args); a.outs.push(Promise.resolve({ out: "Asked." })); }
-					else if (n) await now(a, { ...args, steps: args.steps.slice(n) }, "end");
+					else if (n) await now(a, { ...args, [many]: args[many].slice(n) }, "end");
 					else if (lookup(c.name, args)) void now(a, args);
 					else await now(a, args);
 				}

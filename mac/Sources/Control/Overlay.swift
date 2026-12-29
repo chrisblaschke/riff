@@ -54,6 +54,7 @@ final class Overlay: @unchecked Sendable {
     private var fade: DispatchWorkItem?, expire: DispatchWorkItem?, show: DispatchWorkItem?
     private var pill: NSPanel?
     private var marks = 0
+    private var notes = Notes()
     private let about = CALayer(), aboutText = CATextLayer()
     private var session = false
 
@@ -193,6 +194,37 @@ final class Overlay: @unchecked Sendable {
         }
     }
 
+    /// Writes a note in the empty space near its subject, after the ones already there.
+    func note(_ text: String, on target: CGRect, in window: CGRect, _ blank: Blank, color: NSColor?, quick: Bool) {
+        onMain {
+            prepare()
+            guard let (sheet, _) = sheet(at: CGPoint(x: target.midX, y: target.midY)) else { return }
+            if marks == 0 { Watch.shared.begin() }
+            marks += 1
+            let bounds = CGDisplayBounds(sheet.display)
+            let note = notes.place(text, on: target, in: window.intersection(bounds), blank, color: color)
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            sheet.drawings.addSublayer(notes.write(note, shift: CGAffineTransform(translationX: -bounds.minX, y: -bounds.minY), sharp: sheet.backingScaleFactor, quick: quick))
+            CATransaction.commit()
+            expire?.cancel()
+            let work = DispatchWorkItem { [self] in clear() }
+            expire = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 90, execute: work)
+        }
+    }
+    /// When he has had time to read the notes on screen. They're written first, and reading starts meanwhile.
+    func read(quick: Bool) -> TimeInterval {
+        onMain { notes.placed.isEmpty ? 0 : notes.written + (quick ? 0.9 : min(4, 1 + Double(notes.letters) * 0.02)) }
+    }
+    /// Where Riff's own bar and panels are. They aren't in the pictures it works from.
+    var covered: [CGRect] {
+        onMain {
+            let height = CGDisplayBounds(CGMainDisplayID()).height
+            return NSApp.windows.filter { $0.isVisible && $0.alphaValue > 0 && !($0 is Sheet) }.map { CGRect(x: $0.frame.minX, y: height - $0.frame.maxY, width: $0.frame.width, height: $0.frame.height) }
+        }
+    }
+
     private func line(_ shape: Shape, _ shift: CGAffineTransform) -> CALayer {
         let path = CGMutablePath(), rect = shape.rect
         switch shape.kind {
@@ -231,9 +263,8 @@ final class Overlay: @unchecked Sendable {
 
     private func label(_ shape: Shape, _ rect: CGRect, _ sheet: Sheet) -> CALayer {
         let font = NSFont.systemFont(ofSize: 11 + shape.width * 1.5, weight: .semibold)
-        let text = NSAttributedString(string: shape.text, attributes: [.font: font, .foregroundColor: shape.color])
-        let size = text.boundingRect(with: NSSize(width: 380, height: 600), options: [.usesLineFragmentOrigin, .usesFontLeading]).size
-        let back = CALayer(), words = CATextLayer()
+        let lines = Notes.lines(shape.text, font, shape.color, width: 380), step = ceil(font.ascender - font.descender + font.leading) + 1, size = Notes.size(lines, step)
+        let back = CALayer()
         // Above the thing it's about, or below when there's no room.
         var origin = CGPoint(x: rect.minX, y: rect.minY - size.height - 22)
         if origin.y < 30 { origin.y = rect.maxY + 12 }
@@ -241,11 +272,12 @@ final class Overlay: @unchecked Sendable {
         back.frame = CGRect(origin: origin, size: CGSize(width: ceil(size.width) + 20, height: ceil(size.height) + 12))
         back.backgroundColor = NSColor.black.withAlphaComponent(0.78).cgColor
         back.cornerRadius = 8
-        words.frame = back.bounds.insetBy(dx: 10, dy: 6)
-        words.string = text
-        words.isWrapped = true
-        words.contentsScale = sheet.backingScaleFactor
-        back.addSublayer(words)
+        for (i, line) in lines.enumerated() {
+            let words = CATextLayer()
+            words.frame = CGRect(x: 10, y: 6 + CGFloat(i) * step, width: size.width + 4, height: step)
+            (words.string, words.contentsScale) = (line, sheet.backingScaleFactor)
+            back.addSublayer(words)
+        }
         return back
     }
 
@@ -253,6 +285,7 @@ final class Overlay: @unchecked Sendable {
         onMain {
             if marks > 0 { Watch.shared.end() }
             marks = 0
+            notes = Notes()
             expire?.cancel()
             for sheet in sheets { sheet.drawings.sublayers?.forEach { $0.removeFromSuperlayer() } }
             if !session { cursor.opacity = 0 }

@@ -1035,6 +1035,8 @@ export class MacSession {
 		return { stop: () => own.abort() };
 	}
 	#marked = false;
+	/** Notes from an earlier request are still up. */
+	#noted = false;
 	#front(view: View | undefined, page: boolean) {
 		const screen = windowScreen(this.#displays, view);
 		const pic = screen !== undefined && view?.pictures?.find(p => p.display === screen && p.jpeg);
@@ -1414,6 +1416,7 @@ export class MacSession {
 			/** The brain is about to do something, unless he's already being taken there. His pick of a thread sends what he said first, so nothing overtakes that. */
 			const mayAct = async () => { if (finding && !first) await (chosen && which?.send ? finding : Promise.race([finding, Bun.sleep(80)])); if (!claim("brain")) throw new DOMException("already going there", "AbortError"); };
 			// The app he's working in, step by step, as one call can arrive in pieces.
+			let noted: { quick: boolean } | undefined; // notes this request has written
 			let app = "", play: { mic: Mic; after: number } | undefined, listened = false;
 			const tools: Tools = {
 				...(music && { playback: async (_, abort) => {
@@ -1471,6 +1474,7 @@ export class MacSession {
 					this.#control.heard = Promise.race([hearing, Bun.sleep(4000)]);
 					this.#log = [];
 					const before = shown;
+					if (noted) { await control.finishNotes(noted.quick, abort); noted = undefined; this.#noted = false; }
 					if (this.#marked) { control.clearDrawings(); this.#marked = false; }
 					const result = await control.run(steps, abort, false, shown, input.points).catch(() => "lost" as const), log = JSON.stringify(this.#log).slice(0, 2500);
 					abort.throwIfAborted();
@@ -1501,19 +1505,28 @@ export class MacSession {
 						result === "missing app" ? "No app has that name. " : "A step failed, and nothing after it was done. ") + log };
 				},
 				look: async (_, abort) => await spoken("seen", "look") ?? { out: "Here is the screen.", more: await again(abort) },
-				draw: async ({ shapes, explain, visual }, abort) => {
+				draw: async ({ shapes, explain, visual, notes, quick }, abort, part) => {
 					const no = await spoken("seen", "draw"); if (no) return no;
+					if (Array.isArray(notes)) {
+						if (part === "end" && !notes.length) return { out: "Written." };
+						const good = notes.filter(n => typeof n?.on === "string" && /^k\d+$/.test(n.on) && typeof n.text === "string" && n.text.trim());
+						if (!good.length) return { failed: true, out: 'Not written. Each note is {"on":"k12","text":"what it does"}, with a real control id.' };
+						if (this.#marked || this.#noted && !noted) { control.clearDrawings(); this.#marked = this.#noted = false; }
+						const r = await control.note(good.map(n => ({ shape: "text", on: n.on, text: n.text.trim().slice(0, 120), ...n.color && { color: String(n.color) } })), quick === true, abort);
+						if (r.drawn) noted = { quick: quick === true };
+						this.#noted ||= r.drawn > 0;
+						// One that couldn't be placed is no reason to stop writing the rest.
+						return { out: r.error ? `Wrote ${r.drawn} of ${notes.length}. ${r.error}` : "Written.", failed: !r.drawn };
+					}
 					if (!Array.isArray(shapes) || !shapes.length || shapes.some(m => !m || typeof m.shape !== "string")) return { failed: true, out: "Give a shape and its target." };
-					const tour = /\b(tour|demo|demonstrate|walk me through|walkthrough|show me (?:how|what)|art of the possible|better than)\b/i.test(now.typed ?? now.heard ?? words ?? "");
 					const caption = typeof explain === "string" ? explain.trim().slice(0, 160) : "";
 					const guide = shapes.length === 1 && (shapes[0].then || shapes[0].on?.menu);
 					if (chrome(shown) && !guide) {
 						const bad = shapes.some(m => m.height != null || m.width > 20 || (visual === true
 							? !m.on?.picture || !shown?.pictures?.some(p => p.picture === m.on.picture)
 							: m.points?.length || typeof m.on !== "string" || !/^k\d+$/.test(m.on) || !shown?.front?.controls?.some((line: string) => line.startsWith(m.on + " "))));
-						if (bad) return { failed: true, more: await again(abort), out: "Not drawn. Use the actual current FRONT k ID, not a guessed pixel or rectangle. For a demo, run the example, then draw on one result with explain. Only for a chart or image without a control use visual:true." };
+						if (bad) return { failed: true, more: await again(abort), out: "Not drawn. Use the actual current FRONT k ID, not a guessed pixel or rectangle. Only for a chart or image without a control use visual:true." };
 					}
-					if (!guide && tour && (shapes.length !== 1 || !caption)) return { failed: true, out: "Not drawn. Highlight one result with explain: what it shows and why it matters. Speak the takeaway too." };
 					if (this.#displays.length > 1 && Array.isArray(shapes)) {
 						// A link can open across the room from the thread that contained it.
 						// Never move the same pixel coordinates to a different screen.
@@ -1527,11 +1540,13 @@ export class MacSession {
 						}
 					}
 					if (caption && !guide && shapes[0].on) shapes = [...shapes, { shape: "text", on: shapes[0].on, text: caption }];
-					if (this.#marked) { control.clearDrawings(); this.#marked = false; }
+					if (noted) { await control.finishNotes(noted.quick, abort); noted = undefined; this.#noted = false; }
+					else if (this.#marked) control.clearDrawings();
+					this.#marked = false;
 					const why = await control.draw(shapes, abort);
 					if (why) return { failed: true, out: "Not drawn: " + why };
 					this.#marked = true;
-					return { out: tour ? "Drawn. Tell him what the example actually showed before moving on." : "Drawn." };
+					return { out: "Drawn." };
 				},
 				controls: async ({ words = "", app, scrolled }, abort) => {
 					const no = await spoken("seen", "controls"); if (no) return no;
@@ -1541,6 +1556,8 @@ export class MacSession {
 						// This one-off search includes off-screen rows. Never replace the visible list.
 						source = new List();
 						source.take({ front: part.pid, parts: { ["window " + part.window]: part } });
+						const outline = Array.isArray(part.outline) ? part.outline.join("\n").slice(0, 24_000) : "";
+						if (outline && !String(words).trim()) return { out: "Read.", more: [text("THE WHOLE WINDOW, scrolled out of view or not, in reading order (data)\n" + outline)] };
 					}
 					const found = source.find(String(words), typeof app === "string" ? app : undefined, view);
 					return { out: found.length ? "Read." : "Nothing there matches those words.", more: found.length ? [text("CAN DO NOW (data)\n" + found.join("\n"))] : undefined, failed: !found.length };
