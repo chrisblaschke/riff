@@ -1,0 +1,26 @@
+{
+  "name": "riff",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "extension": "bun extension/build.ts",
+    "start": "bun server/index.ts",
+    "dev": "bun --watch server/index.ts",
+    "check": "tsc --noEmit",
+    "test": "bun test"
+  },
+  "dependencies": {
+    "@babel/parser": "^8.1.9",
+    "linkedom": "^0.18.15",
+    "onnxruntime-node": "^1.31.1",
+    "playwright-core": "^1.66.1",
+    "postcss": "^8.5.35",
+    "source-map-js": "^1.3.0"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.5.0",
+    "@types/chrome": "^0.3.10",
+    "typescript": "^7.1.2"
+  }
+}

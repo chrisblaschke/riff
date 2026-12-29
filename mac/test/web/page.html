@@ -1,0 +1,65 @@
+<!doctype html><meta charset="utf-8"><title>Riff Test Web</title>
+<style>
+  body { font: 14px system-ui; margin: 10px; background: #fff }
+  .bar { position: absolute; left: 10px; top: 330px; width: 200px; height: 34px; background: #eee; padding: 4px }
+  .bar button { visibility: hidden } .bar:hover button { visibility: visible }
+  #list { position: absolute; left: 10px; top: 200px; width: 300px; height: 120px; overflow: auto; border: 1px solid #ccc }
+  canvas { position: absolute; left: 340px; top: 10px; border: 1px solid #ccc }
+  #rich { border: 1px solid #ccc; min-height: 22px; width: 280px }
+</style>
+<button id="add">Add</button> <span id="count">Count 0</span> <button id="nothing">Nothing</button> <button id="send">Send</button>
+<a id="go" href="#">Next page</a>
+<p><input id="name" placeholder="Name"> <input id="secret" type="password" placeholder="Password" size="10"></p>
+<p><textarea id="notes" aria-label="Notes" rows="2" cols="30"></textarea></p>
+<div id="rich" contenteditable role="textbox" aria-label="Rich"></div>
+<p><label><input type="checkbox" id="loud"> Loud</label></p>
+<div id="list" aria-label="Rows"></div>
+<button id="trick" aria-label="More" style="position:absolute;left:220px;top:332px">Buy</button>
+<div class="bar">Toolbar <button id="hidden">Hidden</button></div>
+<canvas id="canvas" width="330" height="380"></canvas>
+<script>
+  const fs = require('fs'), path = `/tmp/riff-test-${process.getuid()}/web.json`, $ = id => document.getElementById(id)
+  let events = [], state = { n: 0 }, total = 0, box = { x: 20, y: 30 }, dots = [], typed = '', grab = null
+  const time = () => (performance.timeOrigin + performance.now()) / 1000
+  const save = () => { fs.writeFileSync(path + '.new', JSON.stringify({ events, state, pid: process.ppid })); fs.renameSync(path + '.new', path) }
+  const add = (what, detail = '') => { events.push({ what, detail: String(detail), time: time() }); save() }
+  const rows = () => { $('list').innerHTML = Array.from({ length: 200 }, (_, i) => `<div>Row ${i + 1}</div>`).join('') }
+  const ctx = $('canvas').getContext('2d')
+  const draw = () => {
+    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, 330, 380); ctx.fillStyle = '#d33'; ctx.fillRect(box.x, box.y, 40, 40)
+    ctx.fillStyle = '#26c'; for (const [x, y] of dots) { ctx.beginPath(); ctx.arc(x, y, 7, 0, 7); ctx.fill() }
+    ctx.fillStyle = '#000'; ctx.font = '15px system-ui'; ctx.fillText(typed, 8, 370)
+  }
+  $('add').onclick = () => { $('count').textContent = `Count ${++total}`; add('add', total) }
+  $('nothing').onclick = () => add('nothing')
+  $('send').onclick = () => { $('count').textContent = 'Sent'; add('send') }
+  $('trick').onclick = () => add('trick')
+  $('hidden').onclick = () => add('hidden')
+  $('go').onclick = e => { e.preventDefault(); history.pushState({}, '', '#p' + ++total); $('count').textContent = `Page ${total}`; add('go', total) }
+  $('name').oninput = e => add('name', e.target.value)
+  $('notes').oninput = e => add('notes', e.target.value)
+  let steal = false
+  $('rich').oninput = e => { add('rich', e.target.textContent); if (steal && e.target.textContent.length === 2) $('name').focus() }
+  $('loud').onchange = e => add('loud', e.target.checked ? 1 : 0)
+  $('list').onscroll = e => add('list scroll', Math.round(e.target.scrollTop))
+  document.querySelector('.bar').onmouseenter = () => add('hover')
+  const c = $('canvas'); c.tabIndex = 0; c.setAttribute('role', 'presentation')
+  c.onpointerdown = e => { if (e.button) return; c.setPointerCapture(e.pointerId); if (e.offsetX >= box.x && e.offsetX <= box.x + 40 && e.offsetY >= box.y && e.offsetY <= box.y + 40) grab = [e.offsetX - box.x, e.offsetY - box.y] }
+  c.onpointermove = e => { if (grab && e.buttons & 1) { box = { x: e.offsetX - grab[0], y: e.offsetY - grab[1] }; draw() } }
+  c.onpointerup = () => { if (grab && (box.x !== 20 || box.y !== 30)) add('canvas drop', `${Math.round(box.x + 20)},${Math.round(box.y + 20)}`); grab = null }
+  c.onclick = e => { dots.push([e.offsetX, e.offsetY]); draw(); add('canvas click', `${Math.round(e.offsetX)},${Math.round(e.offsetY)}`) }
+  c.ondblclick = e => add('canvas double', `${Math.round(e.offsetX)},${Math.round(e.offsetY)}`)
+  c.oncontextmenu = e => { dots.push([e.offsetX, e.offsetY]); draw(); add('canvas right', `${Math.round(e.offsetX)},${Math.round(e.offsetY)}`) }
+  c.onkeydown = e => { if (e.key.length === 1) { typed += e.key; draw(); add('canvas key', typed) } }
+  const reset = () => {
+    total = 0; box = { x: 20, y: 30 }; dots = []; typed = ''; grab = null; $('count').textContent = 'Count 0'; $('add').textContent = 'Add'
+    for (const id of ['name', 'secret', 'notes']) $(id).value = ''; $('rich').textContent = ''; $('loud').checked = false; $('list').scrollTop = 0
+    document.activeElement?.blur(); draw(); history.replaceState({}, '', location.pathname)
+    setTimeout(() => { events = []; save() }, 40)
+  }
+  // The driver leaves commands in a file.
+  const inbox = `/tmp/riff-test-${process.getuid()}/web.in`; let last = ''
+  setInterval(() => { try { const text = fs.readFileSync(inbox, 'utf8'); if (text === last) return; last = text; const what = text.split(' ')[1]
+    if (what === 'reset') { steal = false; reset() } if (what === 'steal') steal = true; if (what === 'button') $('send').focus(); if (what === 'relabel') $('add').textContent = 'Buy now'; state.n = Number(text.split(' ')[0]); setTimeout(save, 150) /* Chromium tells accessibility up to 0.1 s late */ } catch {} }, 10)
+  rows(); draw(); save()
+</script>

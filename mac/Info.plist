@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleIdentifier</key><string>io.ax0s.riff</string>
+	<key>CFBundleName</key><string>Riff</string>
+	<key>CFBundleDisplayName</key><string>Riff</string>
+	<key>CFBundleExecutable</key><string>Riff</string>
+	<key>CFBundleIconFile</key><string>Riff</string>
+	<key>CFBundlePackageType</key><string>APPL</string>
+	<key>CFBundleShortVersionString</key><string>0.1</string>
+	<key>CFBundleVersion</key><string>0</string>
+	<key>LSMinimumSystemVersion</key><string>26.0</string>
+	<key>LSUIElement</key><true/>
+	<key>NSMicrophoneUsageDescription</key><string>Riff listens while you talk to it.</string>
+	<key>NSScreenCaptureUsageDescription</key><string>Riff looks at what you point at.</string>
+	<key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
+</dict>
+</plist>

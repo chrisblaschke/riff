@@ -1,0 +1,15 @@
+[Unit]
+Description=Riff, live voice web design
+After=network-online.target
+
+[Service]
+# When every core is busy, ahead of your other services (app.slice). It doesn't reach other accounts or system services.
+CPUWeight=500
+WorkingDirectory=%h/code/riff
+Environment=NODE_ENV=production
+ExecStart=%h/.local/share/mise/shims/bun server/index.ts
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=default.target

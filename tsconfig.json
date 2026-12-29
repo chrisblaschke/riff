@@ -1,0 +1,1 @@
+{ "compilerOptions": { "target": "ESNext", "module": "Preserve", "moduleResolution": "bundler", "strict": true, "noEmit": true, "skipLibCheck": true, "lib": ["ESNext", "DOM", "DOM.Iterable"], "types": ["bun", "chrome"], "allowImportingTsExtensions": true, "noUncheckedIndexedAccess": false }, "include": ["server", "client", "extension", "test"] }
