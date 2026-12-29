@@ -83,9 +83,10 @@ enum Safety {
         if let word = (names.filter { button || $0.count <= 40 } + [dialog].compactMap { $0 }).lazy.compactMap({ find(final, $0) }).first { return "it says \"\(word)\"" }
         if let reason, reason.hasPrefix("the button Return") { return reason }
         // His own agents: a message there reaches nobody else, whatever it's about. Only an icon goes by Riff's description.
-        if listed(pid, agents) || host.map(agentSites.contains) == true { return !named && reason == nil ? find(final, what).map { "Riff's description says \"\($0)\"" } : nil }
+        let shell = isTerminal(pid) || reason == "it runs a command" // or one inside a page or his agents' app
+        if !shell, listed(pid, agents) || host.map(agentSites.contains) == true { return !named && reason == nil ? find(final, what).map { "Riff's description says \"\($0)\"" } : nil }
         if let word = find(final, what) { return "Riff's description says \"\(word)\"" }
-        if isTerminal(pid) || reason == "it runs a command" { // or one inside a page
+        if shell {
             guard let command else { return nil }
             return command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Riff can't read the command it runs" : find(destructive, " " + command).map { "the command has \"\($0)\"" }
         }
