@@ -9,7 +9,7 @@ struct PermissionsView: View {
             Text(permissions.next == nil ? "Riff is ready" : "Turn these on for Riff")
                 .font(.title2.bold())
             if permissions.next == nil {
-                Text("Press \(Hotkeys.show(Session.shortcut)) and talk. Say stop, or press its Stop button, to stop it. The same keys end the session.")
+                Text("Press \(Hotkeys.show(Session.shortcut)) and talk. Say stop, or press its Stop button, to stop it. Hold ⌘ while speaking to type into the focused field without sending. The same shortcut ends the session.")
                     .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.top, 4)
             }
             Spacer().frame(height: 14)

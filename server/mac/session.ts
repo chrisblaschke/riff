@@ -26,6 +26,7 @@ import { Control, type Result } from "./control.ts";
 import { Helper } from "./helper.ts";
 import type { Tabs } from "./tabs.ts";
 import { Mic, type Take } from "./mic.ts";
+import { dictate } from "./dictation.ts";
 import { isStep, markRisk, plan, screenJSON, timing, type Input, type Plan, type Step, type View } from "./plan.ts";
 import { chop, save } from "./chops.ts";
 import { cued, describe, GUIDE, imitation, revising, sampling, songTempo, sounding, type Sound } from "./sound.ts";
@@ -226,6 +227,7 @@ export const bare = (words: string) =>
 export class MacSession {
 	#gen = -1; #stopped = -1; #audioCurrent = false; #closed = false; #ended = false;
 	#mic?: Mic; #turn?: Turn;
+	#dictating?: AbortController;
 	#example?: { window: number; url?: string; pcm: Int16Array; measured: string; expiry: ReturnType<typeof setTimeout> };
 	/** Only where he made it: another tab is another place. */
 	#exampleIn(view?: View) { const w = view?.front?.window, e = this.#example; return e && w && e.window === w.id && e.url === address(w.url) ? e : undefined; }
@@ -344,6 +346,7 @@ export class MacSession {
 	/** Not `his`: a lost connection or a microphone reset mustn't lose the page edits being written, or stop his agent. */
 	#stop(force = true, listen = !!this.#mic, his = true) {
 		this.#forgetSound();
+		this.#dictating?.abort();
 		const syncing = this.#mic?.syncing;
 		this.#notWords();
 		this.#lastPage = this.#which = undefined; if (his || !this.#approval?.refuse) this.#clearPageQuestion();
@@ -694,7 +697,17 @@ export class MacSession {
 				else { this.#stop(true, false); this.list.clear(); }
 				break;
 			case "list": if (!this.#ended) this.list.take(m); break;
-			case "muted": if (m.on === true) this.#dropWords(); break;
+			case "muted": if (m.on === true) { this.#dictating?.abort(); this.#dropWords(); } break;
+			case "dictate": {
+				if (!this.listening || this.#held || typeof m.id !== "string" || m.id.length > 64 || typeof m.pcm !== "string") break;
+				this.#dictating?.abort();
+				const off = this.#dictating = new AbortController(), { gen, id } = m;
+				void dictate(m.pcm, AbortSignal.any([off.signal, AbortSignal.timeout(20_000)])).catch(() => "").then(text => {
+					if (this.listening && gen === this.#gen && !off.signal.aborted)
+						this.write(JSON.stringify({ type: "dictated", gen, id, text })); // not a chat entry
+				});
+				break;
+			}
 			case "company": this.#company = m.on === true; break;
 			case "view":
 				this.#control.push(m); this.#onset(this.#control.current); this.#inFront(this.#control.current);

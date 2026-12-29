@@ -14,11 +14,13 @@ final class Watch: @unchecked Sendable {
     private var place = CGPoint.zero                                  // where the pointer was last seen
     private var moved: (from: CGPoint, time: TimeInterval) = (.zero, 0)
     var onEscape: () -> Void = {}
+    /// True on a lone Command press, false on release, nil cancels (a shortcut or click).
+    var onCommand: (Bool?) -> Void = { _ in }
 
     private init() {
         let ready = DispatchSemaphore(value: 0)
         let thread = Thread { [self] in
-            let kinds: [CGEventType] = [.mouseMoved, .leftMouseDown, .rightMouseDown, .otherMouseDown, .leftMouseDragged, .rightMouseDragged, .scrollWheel, .keyDown]
+            let kinds: [CGEventType] = [.mouseMoved, .leftMouseDown, .rightMouseDown, .otherMouseDown, .leftMouseDragged, .rightMouseDragged, .scrollWheel, .keyDown, .flagsChanged]
             tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .listenOnly,
                                     eventsOfInterest: kinds.reduce(0) { $0 | 1 << $1.rawValue }, callback: { _, type, event, _ in
                 Watch.shared.saw(type, event)
@@ -89,6 +91,7 @@ final class Watch: @unchecked Sendable {
 
     private func saw(_ type: CGEventType, _ event: CGEvent) {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+            onCommand(nil)
             // Something was missed. Treat it as him.
             lock.lock(); input = now(); press = input; let wanted = users > 0; lock.unlock()
             if wanted, let tap { CGEvent.tapEnable(tap: tap, enable: true) }
@@ -98,6 +101,15 @@ final class Watch: @unchecked Sendable {
             if type == .mouseMoved || type == .leftMouseDragged { lock.lock(); place = event.location; moved = (place, now()); lock.unlock() }
             return
         }
+        if type == .flagsChanged {
+            let key = Int(event.getIntegerValueField(.keyboardEventKeycode))
+            if (key == kVK_Command || key == kVK_RightCommand), event.flags.isDisjoint(with: [.maskShift, .maskAlternate, .maskControl, .maskSecondaryFn]),
+               event.getIntegerValueField(.eventSourceUnixProcessID) == 0 {
+                onCommand(event.flags.contains(.maskCommand))
+            } else { onCommand(nil) }
+            return
+        }
+        if [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel].contains(type) { onCommand(nil) }
         let time = now()
         let escaped = type == .keyDown && event.getIntegerValueField(.keyboardEventKeycode) == kVK_Escape
         lock.lock()

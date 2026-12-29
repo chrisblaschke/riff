@@ -34,6 +34,8 @@ final class Session: ObservableObject, @unchecked Sendable {
     private let keys = Locked<Shortcut?>(nil)        // Riff's own shortcut
     private let calls = DispatchQueue(label: "riff.calls", qos: .userInteractive, attributes: .concurrent)
     private static let allowed: Set<String> = ["ready", "status", "windows", "see", "at", "look", "list", "do", "stop", "draw", "note", "clear", "bar"]
+    private let dictation = Dictation()
+    @MainActor private var dictating: String?
     private var ear = Ear(), pieces = 0        // the sound queue only
     private let health = Locked(Health(at: 0)), sending = NSLock()
     @MainActor private var sound = Health.State.starting, microphone = "", clock: Timer?, reported = 0.0, looked = 0.0, worked = 0.0, joined = false, settled = false, redialed = 0.0, redials = 0, answered = 0.0
@@ -69,6 +71,21 @@ final class Session: ObservableObject, @unchecked Sendable {
         chat.prepare()
         chatKey = Hotkeys.shared.add(Chat.shortcut) { [unowned self] _ in MainActor.assumeIsolated { chat.toggle() } }
         Overlay.shared.answered = { [unowned self] token, allowed in if live.value.on { send(["type": "user", "did": allowed ? "approved" : "refused", "token": token]) } }
+        dictation.enabled = { [unowned self] in
+            let s = live.value
+            return s.on && s.ready && !s.muted && !s.deaf
+        }
+        dictation.submit = { [unowned self] id, sound in
+            let pcm = sound.base64EncodedString()
+            if dictation.enabled() { send(["type": "dictate", "id": id, "pcm": pcm]) }
+        }
+        dictation.show = { [unowned self] line in
+            DispatchQueue.main.async { [self] in
+                dictating = line
+                refresh()
+            }
+        }
+        Watch.shared.onCommand = { [unowned self] in dictation.command($0) }
         voice.heard = { [unowned self] in heard($0, $1) }
         voice.measured = { [unowned self] level, riffSpeaks in
             let live = live.value
@@ -202,7 +219,7 @@ final class Session: ObservableObject, @unchecked Sendable {
                 keepQuiet(found)
                 // Seen twice: a session here ends one in Riff Live, whose microphone in Chrome closes a moment later.
                 if !found { joined = false } else if first { joined = true } else if joined { settled = true }
-                else { live.change { $0.deaf = true }; check() }
+                else { live.change { $0.deaf = true }; dictation.cancel(); check() }
             }
         }
     }
@@ -211,6 +228,7 @@ final class Session: ObservableObject, @unchecked Sendable {
     @MainActor func end() {
         guard on else { return }
         live.change { $0.bump(); $0.on = false }
+        dictation.cancel(); dictating = nil
         Watch.shared.stop()
         voice.stop()
         eyes.end()
@@ -241,6 +259,7 @@ final class Session: ObservableObject, @unchecked Sendable {
     /// the old one can start while the rest is being stopped.
     private func interrupt(_ did: String) {
         live.change { $0.bump() }
+        dictation.cancel()
         Watch.shared.stop()
         Control.shared.dropNotes()
         voice.hush()
@@ -336,6 +355,7 @@ final class Session: ObservableObject, @unchecked Sendable {
         if muted { caption = "" }           // so the bar says it's muted
         send(["type": "muted", "on": muted])
         live.change { $0.muted = muted }
+        if muted { dictation.cancel() }
         if !muted {
             trouble = ""
             if sound != .good { health.value = Health(at: now()); sound = .starting }    // it may only be opening now
@@ -349,8 +369,10 @@ final class Session: ObservableObject, @unchecked Sendable {
     private func heard(_ sound: Data, _ level: Float) {
         let live = live.value
         guard live.on else { return }
-        if !live.muted, !live.deaf, ear.hear(level) { eyes.busy(3); eyes.look("speech"); Control.shared.live.speech() }
-        let piece = live.muted || live.deaf ? Voice.quietChunk : sound
+        let held = !live.muted && !live.deaf && dictation.capture(sound)
+        if held { health.change { $0.excuse() } }
+        else if !live.muted, !live.deaf, ear.hear(level) { eyes.busy(3); eyes.look("speech"); Control.shared.live.speech() }
+        let piece = held || live.muted || live.deaf ? Voice.quietChunk : sound
         // Never kept for later: words said while offline must not act when the connection returns.
         if live.ready { link.send(sound: piece) { [self] ok, took in health.change { $0.sent(ok, took: took, at: now()) } } }
         pieces += 1
@@ -385,6 +407,7 @@ final class Session: ObservableObject, @unchecked Sendable {
     }
     private func closed() {
         live.change { $0.ready = false; $0.bump() }
+        dictation.cancel()
         // Nobody is there to see the result of what's running.
         if live.value.on { Watch.shared.stop(); voice.hush() }
         DispatchQueue.main.async { [self] in connected = false; result = nil; bar.state.question = nil; chat.closedLink(); (state, doing) = ("idle", ""); Overlay.shared.about(""); refresh() }
@@ -397,6 +420,8 @@ final class Session: ObservableObject, @unchecked Sendable {
         live.change { current = message["gen"] as? Int == $0.number; if current { $0.confirmed = $0.number; if $0.on { $0.answered = true } } }
         switch type {
         case "call": call(message, current, stops)
+        case "dictated":
+            if current, let id = message["id"] as? String, let words = message["text"] as? String { dictation.receive(id, words) }
         case "mute": voice.hush()
         case "muted":                       // he said to stop listening
             guard current else { return }
@@ -522,6 +547,13 @@ final class Session: ObservableObject, @unchecked Sendable {
             : bar.question != nil ? "Needs an answer" : kind == .working || kind == .done || kind == .failed ? "" : reading ? "Answered" : kind == .hearing ? "Hearing you"
             : bar.muted ? muted : "You're on a call, so I'll only write"
         if bar.call != call { bar.call = call }
+        if let dictating, !bar.muted, connected {
+            let mode: BarState.Kind = dictating == "Transcribing…" ? .working : .hearing
+            if bar.line != dictating { bar.line = dictating }
+            if bar.kind != mode { bar.kind = mode }
+            if bar.thread != nil { bar.thread = nil }
+            return
+        }
         if bar.line != shown { bar.line = shown }
         if bar.kind != kind { bar.kind = kind }
         // Only beside the words it belongs to.
