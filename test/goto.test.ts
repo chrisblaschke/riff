@@ -207,6 +207,13 @@ async function mail() {
 	const on = { focused: true, thread: { environmentId: "local", threadId: "dial", title: "Sundial" }, main: null }; worker.app = { state: async () => on, run: async (id, more) => { ran.push({ id, ...more }); return { ok: true }; } };
 	return { worker, sent, ran, queue };
 }
+test("a teammate's newest thread is looked up and opened, and never started, also when it takes a second try", async () => {
+	fresh(undefined, 0); const m = await mail(), DAY = 86_400_000, rik = { by: "Rik Marlow", person: { id: "rik", name: "Rik Marlow" }, env: "local", host: "", project: "Games" }, now = Date.now();
+	await real.load({ rows: [{ ...rik, id: "old", title: "DUDU28 harbor", created: now - 9 * DAY, at: now }, { ...rik, id: "new", title: "FODA battle tuning", created: now - DAY, at: now - DAY / 2 }], pages: [], apps: [], now });
+	let id = ""; const a = app([[call("threads", { who: "Rick", query: "dodo cold war submarine game", sort: "created", open: true })], async items => { id = /"id":"(h\w+)"[^}]*FODA/.exec(JSON.stringify(items.at(-1)).replaceAll('\\"', '"'))![1]; return "Harbor or battle tuning?"; }, async () => [call("threads", { query: id, open: true, last: true })]], { worker: m.worker });
+	a.typed("Open Rick's thread on the Dodo cold war submarine game, the most recent one."); await until(() => a.captions().includes("Harbor or battle tuning?")); expect(opened).toEqual([]);
+	a.typed("Whichever is newer. Don't open a new thread, just open the newest thread."); await until(() => opened.length); await a.idle(); expect(opened).toEqual(["t3-thread://v2/local/new"]); expect(m.sent).toEqual([]); expect(a.sent.length).toBe(3); a.mac.close();
+});
 test("two threads by one name: he's asked, and his pick gets his words once", async () => {
 	fresh(undefined, 0); const m = await mail(), a = app([[call("job", { thread: "Sundial" })], [call("job", { thread: "Billing" })]], { worker: m.worker });
 	a.typed("Tell the Billing thread to add tax and the date"); await until(() => a.messages.some(m => m.type === "question")); expect(m.sent).toEqual([]);

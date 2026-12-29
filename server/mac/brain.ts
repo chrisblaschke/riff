@@ -6,6 +6,7 @@ import { homedir } from "node:os";
 import { dirname } from "node:path";
 import { submits } from "./list.ts";
 import { fastest, SLOW, Told, MODEL, ask, audio, free, preload, respond, text, type Calling, type Part, type Ready, type Result } from "../astra.ts";
+import { remembers } from "../memory.ts";
 import { pageHints } from "./places.ts";
 import { pageAddress } from "./pages.ts";
 import { hand as run } from "./hands.ts";
@@ -42,7 +43,13 @@ const TOOLS = [
 	tool("read", `Read a text file on ${HOST}.`, { path: s, offset: { type: "number" }, limit: { type: "number" } }, ["path"]),
 	tool("edit", `Replace one exact piece of text in a file on ${HOST}.`, { path: s, old: s, new: s }),
 	tool("write", `Write a file on ${HOST}.`, { path: s, content: s }),
-	tool("history", "Search his T3 messages for context or decisions. To find/open a discussion use open:true, never the sidebar. Query: distinctive words or a result id.", { query: s, open: { type: "boolean" } }, ["query"]),
+	tool("threads", "Find or open T3 threads that exist, by title, project, how they began or what was said: his own, or a teammate's when he names the person. Gives id, title, project, owner, when created, when last active, and status. Never makes one.", {
+		query: { ...s, description: "Words from what he said about it, with other wordings or likely spellings after |. Leave out for simply the newest." },
+		who: { ...s, description: "Only the teammate he named, as he said it" },
+		sort: { type: "string", enum: ["created", "active", "best"], description: "created for newest, latest or most recent. active only for the one last worked on, which isn't the same." },
+		open: { type: "boolean", description: "Open it: the one that plainly fits, or the one whose id is in query" }, last }, []),
+	tool("history", "Search what was said and done in his T3 threads, for context, decisions or reasons. Includes the thread in front of him with its tool results and helpers. To open a discussion use open:true, never the sidebar. Query: distinctive words or a result id.", { query: s, thread: { ...s, description: "Search only this one, in full: 'here' for the thread in front, an id from threads or history, or its name. With an empty query: what it was asked and where it got to." }, open: { type: "boolean" } }, ["query"]),
+	...remembers ? [tool("memory", "Look up what's remembered about his projects: decisions, reasons, lessons, facts. Read only.", { query: { ...s, description: "The subject in one to three distinctive words, or a whole question" }, project: { ...s, description: "Only if it's about another project than the thread in front" } }, ["query"])] : [],
 	tool("analyze", "Switch to GPT-6.3 Astra for harder reasoning here, keeping the same tools, screen and task. Use for PR review and merge recommendations when the fast model needs help. Call alone. No T3 worker.", {}),
 	tool("job", "Hand off only when he asks for it (even a page edit), or for substantial work that would keep him waiting. Otherwise use your own tools. His exact words, context and pointer go automatically. One call; he gets a receipt and the real answer later.", {
 		thread: { ...s, description: "Where he said: 'here' for this thread (the one selected in T3), 'that' for the one just mentioned, 'main', 'new' to start one, 'side' to ask in a side chat, or the name he gave, in his words, without 'thread'. Never a name he didn't say. Omit for this site's work. 'last' for follow-ups or corrections to the last job. 'worker' for independent work, especially using his files, messages or photos." },
@@ -86,6 +93,8 @@ export const SYSTEM = `You are Riff, one ongoing conversation with ${OWNER} at h
 - Keep the screen yourself. Reading PRs, assessing whether to merge, and guiding him through them with annotations are your work, even for several PRs. Inspect the diff, checks and review comments with your filesystem and shell tools or the screen. For deeper reasoning call analyze alone if offered; continue here. A recommendation is not permission to merge. Don't hand the screen to a worker unless he asks for that.
 - Do it yourself by default. A T3 handoff clutters his sidebar. Use your own tools for ordinary app work, short searches, small fixes, reading a message and applying a simple change, even across apps. Don't delegate just because it takes several clicks, a file edit or a lookup. If he explicitly says to pass it to a thread, do that instead. Otherwise use job only for substantial work that would keep him waiting much longer (a full deck, a multi-file feature with tests, a long render or a deep investigation). Prefer an existing relevant thread; don't create a new one for a quick task. For a job, include the app and his constraints.
 - His own picture or clip on the website ("use the photo Sam just texted me", "swap this for the newest one in Downloads", "add a clip of the fiddle"): photos, look at them, then page. Never a job. If he says newest, latest or just sent, take the first one that can be meant. If several fit about equally, use the best and say which others there are. Swap an img with attr src (and attr srcset=none if PAGE shows one, and a new alt), a background with style @12 background-image, and a picture for a clip with replace: <video src="photo:m3" autoplay muted loop playsinline></video>, with the old element's class. Don't open the file or an upload dialog.
+- Past work, a decision, or "why did we": call ${remembers ? "memory and history together" : "history"}, and say what the evidence says and when. Don't answer from titles alone.
+- A thread he describes: threads. Know its title, owner and dates before you narrow it down or answer. Titles are often nicknames or misspellings, so judge by meaning and project too. "Newest" goes by created, not by last active or pinned. If he asked to open one, open one that exists: never start or offer a new thread, and when nothing fits, say what you did find. A teammate's thread can be opened and read, never written in.
 - Code, files, projects and questions about them: bash, read, edit, write. A quick check or simple research is yours, not a job. Finding or opening a thread, page or app never is, nor is typing or writing down what he says, however much it sounds like work.
 - Searches that don't depend on each other go together, in one command. He is waiting in silence: after two rounds of looking, act on the best you have or ask.
 - Several things: call the tools together, in the order they should happen. Look again only if you need to see the result.
@@ -176,6 +185,9 @@ export function stepsIn(args: string): any[] {
 	}
 	return out;
 }
+
+/** It only finds something out, so it can go alongside others. Opening what it found is something else. */
+export const lookup = (name: string, args?: string | Args) => /^(?:read|find_page|controls|memory)$/.test(name) || /^(?:threads|history)$/.test(name) && !(typeof args === "string" ? /"open"\s*:\s*true/.test(args) : args?.open === true);
 
 /** One request to the model, readable while it's still being written. */
 export class Answer {
@@ -291,7 +303,7 @@ export class Brain {
 		if (!this.path) return;
 		t.items = shown(t);
 		// Looking for one page turns up others he never mentioned. They're no part of the conversation once it's over.
-		const finds = new Set(t.items.filter(x => x.type === "function_call" && /^(find_page|photos)$/.test(x.name)).map(x => x.call_id));
+		const finds = new Set(t.items.filter(x => x.type === "function_call" && /^(find_page|photos|threads)$/.test(x.name)).map(x => x.call_id));
 		t.items = t.items.map(x => x.type === "function_call_output" && finds.has(x.call_id) ? { ...x, output: "(Results weren't kept.)" } : x);
 		t.items = [...t.items, ...cutOff(t.items)];
 		this.#write(t);
@@ -422,7 +434,7 @@ export class Brain {
 					let a = acts.at(-1)!;
 					if (a?.c.id !== c.id) {
 						// In order, except lookups, which don't depend on each other.
-						if (!/^(?:read|find_page|controls)$/.test(c.name)) for (const x of acts) await Promise.all(x.outs);
+						if (!lookup(c.name, c.args)) for (const x of acts) await Promise.all(x.outs);
 						signal.throwIfAborted();
 						a = start(c);
 					}
@@ -440,7 +452,7 @@ export class Brain {
 					}
 					else if (c.name === "ask") { await settled?.("ask", args); a.outs.push(Promise.resolve({ out: "Asked." })); }
 					else if (n) await now(a, { ...args, steps: args.steps.slice(n) }, "end");
-					else if (/^(?:read|find_page|controls)$/.test(c.name)) void now(a, args);
+					else if (lookup(c.name, args)) void now(a, args);
 					else await now(a, args);
 				}
 			} catch (e) { if (signal.aborted || !acts.length || e instanceof Told) throw e; } // the connection went after part of it was done, which the next round is told
@@ -451,7 +463,7 @@ export class Brain {
 				if (!again) return dropped === "ignore" ? { ignored: true } : { waiting: true };
 				not = dropped; items = [...items, user([text(not === "wait" ? "(He has finished. Go by what he said, or ask.)" : `(That was ${OWNER}, talking to you. Do it, or ask.)`)])]; continue;
 			}
-			keep(); looked &&= acts.every(a => /^(?:bash|read|look|find_page|controls)$/.test(a.c.name));
+			keep(); looked &&= acts.every(a => /^(?:bash|look)$/.test(a.c.name) || lookup(a.c.name, a.c.args));
 			const r = answer.result, said = r?.text.trim() ?? "";
 			for (const x of r?.items ?? []) if (x.type !== "reasoning" && x.type !== "function_call") turn.items.push(x);
 			items = [...items, ...r?.items ?? acts.map(a => ({ ...a.item }))];

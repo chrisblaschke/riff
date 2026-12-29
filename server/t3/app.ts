@@ -7,6 +7,8 @@ export type AppState = { focused: boolean; thread: Spot | null; main: Spot | nul
 	diff?: { files: { path: string; from?: number; to?: number }[] }; question?: { requestId: string; text: string; options: string[] } };
 export type AppCommand = { id: string; source: "key" | "palette" | "slash"; label: string; group?: string; detail?: string; keywords?: string[]; shortcut?: string; enabled: boolean; checked?: boolean;
 	effect: "run" | "open" | "send" | "destructive"; takesText?: "optional" | "required" };
+/** One of the threads his T3 window has, on whatever machine it's connected to. */
+export type AppThread = { environmentId: string; threadId: string; title: string; project?: string; host?: string; owner?: { personId?: string; displayName?: string }; createdAt?: string; updatedAt?: string; status?: string; settled?: boolean; archived?: boolean };
 /** lost: T3 may have done it, so it's never tried again. old: this T3 can't be asked. */
 export type Ran = { ok: true } | { ok: false; code: string; message: string };
 type Reply = { ok: boolean; code?: string; message?: string; [k: string]: any } | undefined;
@@ -32,6 +34,17 @@ export class T3App {
 	}
 	async state(): Promise<AppState | undefined> { try { const r = await this.#get("ui-state", 1500); return r?.ok ? r.state : undefined; } catch { return; } }
 	async commands(): Promise<AppCommand[] | undefined> { try { const r = await this.#get("commands", 2500); return r?.ok ? r.commands : undefined; } catch { return; } }
+	/** What a T3 that works otherwise is too old to know. The rest of it stays in use. */
+	#without = new Map<string, number>();
+	async #newer(type: string, ms: number, more: object): Promise<Reply> {
+		if (Date.now() < Math.max(this.#old, this.#without.get(type) ?? 0)) return;
+		const r = await this.ask(JSON.stringify({ version: 1, requestId: crypto.randomUUID(), type, ...more }), ms).catch(() => undefined);
+		if (r?.code === "invalid-request") this.#without.set(type, Date.now() + 60_000);
+		return r;
+	}
+	/** Threads on every machine that window is connected to, also a teammate's that isn't linked to this server. Undefined when it can't say. */
+	async threads(ask: { query?: string; person?: string; order?: "created" | "active"; limit?: number }): Promise<AppThread[] | undefined> { const r = await this.#newer("threads", 2000, ask); return r?.ok && Array.isArray(r.threads) ? r.threads : undefined; }
+	async openThread(t: { environmentId: string; threadId: string }) { return !!(await this.#newer("open-thread", 4000, { environmentId: t.environmentId, threadId: t.threadId }))?.ok; }
 	/** `thread` is the one he meant: when T3 is on another by then, nothing runs. */
 	async run(id: string, { text, thread }: { text?: string; thread?: { environmentId: string; threadId: string } } = {}): Promise<Ran> {
 		if (!await this.state()) return { ok: false, code: "old", message: OLD };

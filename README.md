@@ -64,6 +64,7 @@ The first click asks for all sites at once, so that Riff on the Mac knows what e
 | `RIFF_T3_PERSON` | your T3 person id, if other people share that T3 |
 | `RIFF_T3_PEERS` | other T3 machines it may use, comma separated |
 | `RIFF_AZURE` | a Pi provider on Azure for page edits when ChatGPT's limit has run out. It costs money. Off when unset |
+| `RIFF_MEMORY` | a command that looks up your own notes, for "why did we do that?". Riff runs it as `<command> [-p project] search\|recall "<words>" 8`, in the folder of the T3 thread in front of you, and reads what it prints. `search` is exact and quick, `recall` also finds other wordings. An exit code other than 0 means that folder has no notes. Off when unset |
 | `RIFF_EARS` | a Python with the [local speech models](server/ears/README.md). Off when unset |
 
 Anyone who gets past `RIFF_USERS` can run commands as you: the Mac side has a shell. Keep Riff on a private network, such as behind Tailscale Serve, and never expose it to the internet. `deploy/riff.service` is an example systemd unit; edit its folder, the path to `bun`, and add your settings.

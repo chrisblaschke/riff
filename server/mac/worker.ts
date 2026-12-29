@@ -91,7 +91,7 @@ export class Worker {
 	#pins = new Map<string, Thread>();
 	#previous?: { words: string; note?: string; data: object; route: Route; channel: Channel; at: number; receipt?: Receipt };
 	sends = new Receipts([], () => this.#save());
-	/** His T3 window. */ app: Pick<T3App, "state" | "run"> = t3app;
+	/** His T3 window. */ app: Pick<T3App, "state" | "run"> & Partial<Pick<T3App, "threads" | "openThread">> = t3app;
 	onNews?: (n: News) => void;
 	constructor(private dir: Dir = directory, private path: string | null = file, private every = 2500, private retry = [300, 1500, 4000], private title = "Riff’s worker") {
 		this.history = new History((name, args) => dir.t3.call(name, args), peers);
@@ -189,6 +189,21 @@ export class Worker {
 		return !thread || thread === "last" ? await this.status(true) ?? "No job yet." : readStatus(t3, ref(this.#named(thread)));
 	}
 
+	readonly call = (name: string, args: Record<string, unknown>) => this.dir.t3.call(name, args);
+	/** A thread to read, not to write in, so what he's on now will do even if he switched while talking. */
+	async reading(name: string, r: Route): Promise<Thread> {
+		const { shown, seen } = r;
+		if (/^(?:here|this|that)$/i.test(name.trim())) return this.#selected({ shown, seen: seen && (async () => ({ now: (await seen()).now })) }).catch(() => { throw new Error("T3 doesn't say which thread is in front. Give its name."); });
+		const known = this.history.get(name); if (known) return known;
+		const { target, choices } = jobThreads(name), t = target ?? (choices.length === 1 ? choices[0] : undefined); if (t) return t;
+		throw new Error(choices.length ? "Which one? " + JSON.stringify(choices.map(t => { const id = "h" + crypto.randomUUID().slice(0, 6); this.history.remember(id, t); return { id, title: t.title, project: t.project }; })) : "No thread of his has that name. Find it with threads first, then give its id.");
+	}
+	/** Where the work in front of him lives, for looking up what's remembered about it. */
+	async folder(r: Route) {
+		const t = await this.reading("here", r), t3 = this.dir.t3;
+		const [read, projects] = await Promise.all([t3.call("t3_thread_read", { ...ref(t), limit: 1, runLimit: 1 }), t3.call("t3_project_list", { ...t.environmentId && { environmentId: t.environmentId }, limit: 200 })]);
+		return (read.thread.worktreePath ?? projects.projects.find((p: any) => p.id === read.thread.projectId)?.workspaceRoot) as string | undefined;
+	}
 	/** The thread he has selected in T3, and never a guess at it. If he changed it while talking, only he knows which he meant. */
 	async #selected(r: Route, main = false): Promise<Thread> {
 		const seen = await r.seen?.(), of = (s?: AppState): Spot | null | undefined => s && (main ? s.main ?? s.thread : s.thread);
@@ -377,6 +392,7 @@ export class Worker {
 		}
 		signal.throwIfAborted();
 		const target = to && "thread" in to ? to.thread : undefined, fresh = to && "fresh" in to ? to.fresh : undefined;
+		if (target?.by) throw new Error(`Nothing sent. That thread is ${target.by}'s, and Riff only writes in ${OWNER}'s own. Ask which of his to use.`);
 		if (redirect && !fresh && previous!.receipt?.state !== "back" && (target ? matches(target, previous!.channel) : name !== "worker" || !previous!.channel.state.target)) throw new Error("Ask which other thread he means. Nothing resent.");
 		// Still waiting in line there: he hears one corrected message being read, not two that disagree.
 		const toLate = !!late && (target ? target.threadId === late.threadId && (target.environmentId ?? "") === (late.environmentId ?? "") : !fresh && !m && (!name || name === "last" || how === "words") && !!late.threadId && this.#channelOf(late) === before);

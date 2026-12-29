@@ -34,7 +34,7 @@ const ACTS: Record<string, [string, string]> = { click: ["Clicked", "Clicking"],
 	scroll: ["Scrolled", "Scrolling"], type: ["Typed", "Typing"], keys: ["Pressed", "Pressing"], menu: ["Chose", "Choosing"], open: ["Opened", "Opening"], switch: ["Switched to", "Switching to"] };
 const TOOLS: Record<string, [string, string]> = { page: ["Changed the page", "Changing the page"], undo_page: ["Undid a page change", "Undoing a page change"], look: ["Looked at the screen", "Looking at the screen"], draw: ["Drew on the screen", "Drawing on the screen"], bar: ["Moved the bar", "Moving the bar"],
 	bash: ["Ran a command", "Running a command"], read: ["Read", "Reading"], edit: ["Edited", "Editing"], write: ["Wrote", "Writing"], find_page: ["Looked for", "Looking for"], open_page: ["Opened a page", "Opening a page"],
-	job_status: ["Checked T3", "Checking T3"], history: ["Searched T3", "Searching T3"], job: ["Gave it to T3", "Giving it to T3"], stop_job: ["Stopped the T3 job", "Stopping the T3 job"], answer_job: ["Answered T3", "Answering T3"] };
+	job_status: ["Checked T3", "Checking T3"], history: ["Searched T3", "Searching T3"], threads: ["Looked through T3's threads", "Looking through T3's threads"], memory: ["Checked memory", "Checking memory"], job: ["Gave it to T3", "Giving it to T3"], stop_job: ["Stopped the T3 job", "Stopping the T3 job"], answer_job: ["Answered T3", "Answering T3"] };
 const bad = /^(?:A step |Not |Failed|Several apps|No (?:app|such)|It may or may not|He (?:stopped|interrupted)|Could|T3 (?:may|isn)|Nothing was|This website isn|The page (?:reload|isn)|A different page|His T3 job hadn)/;
 
 /** `button "Save"` is Save, and one without a name is at least a button. */

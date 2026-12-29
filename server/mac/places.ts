@@ -1,7 +1,7 @@
 // "Open the Riff thread", "pull up the page with the four heroes": which of his T3 threads, tabs, pages and apps he means, and
 // opening it. A list of all of them is kept in memory, so a clear name takes a few milliseconds of code. Only a description
 // asks a model, and only about the likeliest few. Names come from a recognizer, so they're matched by sound as well as spelling.
-import { isHis, NO_MAC, OWNER } from "../owner.ts";
+import { isHis, isOwner, NO_MAC, OWNER } from "../owner.ts";
 import { homedir } from "node:os";
 import { ask, text } from "../astra.ts";
 import { directory, peers, type Thread } from "../t3/threads.ts";
@@ -12,7 +12,8 @@ import { eyes, hand, MAC, quoted } from "./warm.ts";
 export type Place = { kind: "thread" | "tab" | "page" | "app"; /** A thread's t3-thread:// link, a page's address or an app's path. */ id: string; name: string; detail?: string };
 type Kind = Place["kind"];
 type Answer = { open?: Place; ties?: Place[] } | undefined;
-export type Row = { env: string; host: string; id: string; title: string; project: string; projectId?: string; settled?: boolean; archived?: boolean; by?: string; group?: string; at: number; status?: string; about?: string; read?: number };
+export type Row = { env: string; host: string; id: string; title: string; project: string; projectId?: string; settled?: boolean; archived?: boolean; by?: string; group?: string; at: number; /** When it was started, as `at` is when it last changed. */ created?: number; /** Who started it. */ person?: Person; /** Only his T3 window reaches it. */ app?: true; status?: string; about?: string; read?: number };
+export type Person = { id: string; name: string };
 /** near: words that go with it but aren't its name, such as its project or site. */
 type Item = { place: Place; name: string[]; near: Set<string>; at: number; about?: string; by?: string; busy?: boolean; settled?: boolean; site?: boolean; /** Its open tabs, when none is its front page. */ tabs?: Place[]; /** "Google Docs" is whichever doc he has open, not a front page. */ each?: boolean };
 
@@ -108,29 +109,42 @@ export async function load(snapshot: { rows: Row[]; pages: Known[]; apps: string
 let clock = Date.now;
 
 // ---- keeping it up to date
-let hosts: { host: string; env?: string }[] = [], hostsAt = 0, threadsAt = 0, appsAt = 0, pagesAt = 0, saved = false;
+/** Threads on his teammates' own machines. Only for when he names one of them, so they're no part of what "open the billing thread" can mean, and never saved. */
+const theirs = new Map<string, Row>();
+let hosts: { host: string; env?: string; theirs?: boolean }[] = [], hostsAt = 0, theirsAt = 0, threadsAt = 0, appsAt = 0, pagesAt = 0, saved = false;
 const wholeAt = new Map<string, number>();
 async function threads() {
 	const t3 = directory.t3, now = Date.now();
-	if (now - hostsAt > 600_000) { hosts = [{ host: "" }, ...(await t3.call("t3_environment_links")).links.filter((l: any) => l.status === "reachable" && peers.includes(l.label)).map((l: any) => ({ host: l.label, env: l.environmentId }))]; hostsAt = now; }
+	if (now - hostsAt > 600_000) { hosts = [{ host: "" }, ...(await t3.call("t3_environment_links")).links.filter((l: any) => l.status === "reachable").map((l: any) => ({ host: l.label, env: l.environmentId, theirs: !peers.includes(l.label) }))]; hostsAt = now; }
 	// The newest page every time, as threads come newest first. All of them once a day, which also forgets the deleted ones.
-	await Promise.all(hosts.map(async ({ host, env }) => {
-		const at = env ? { environmentId: env } : {}, whole = now - (wholeAt.get(host) ?? 0) > 86_400_000, seen = new Set<string>(), had = [...rows].filter(([, r]) => r.host === host);
-		const names = new Map<string, string>((await t3.call("t3_project_list", { ...at, limit: 100 })).projects.map((p: any) => [p.id, p.title]));
-		for (let cursor = 0;;) {
-			const page = await t3.call("t3_thread_list", { ...at, allProjects: true, includeSubagents: false, limit: 100, cursor });
-			for (const t of page.threads) {
-				const m = /\/(?:v2|threads)\/([^/]+)\//.exec(t.link ?? ""), e = m ? decodeURIComponent(m[1]) : env; if (!e || t.parentThreadId) continue;
-				const id = key(e, t.threadId), old = rows.get(id), at = Date.parse(t.updatedAt); seen.add(id);
-				if (!old || old.at !== at || old.title !== t.title || old.status !== t.status || old.projectId !== t.projectId || old.settled !== t.settled || old.archived !== t.archived) { rows.set(id, { ...old, env: e, host, id: t.threadId, title: t.title, project: names.get(t.projectId) ?? old?.project ?? "", projectId: t.projectId, settled: t.settled, archived: t.archived, at, status: t.status, by: isHis(t) ? undefined : t.startedBy.displayName || "someone else", ...(t.group && { group: t.group.name }) }); stale = saved = true; }
-			}
-			if (!(page.nextCursor > cursor) || !whole && had.length) break;
-			cursor = page.nextCursor;
-		}
-		if (whole) { wholeAt.set(host, now); for (const [id] of had) if (!seen.has(id)) { rows.delete(id); stale = true; } }
-	}).map(p => p.catch(e => console.warn("places:", e.message))));
+	if (now - theirsAt > 300_000) void others();
+	await Promise.all(hosts.filter(h => !h.theirs).map(h => pull(h).catch(e => console.warn("places:", e.message))));
 	void abouts().catch(e => console.warn("places:", e.message));
 }
+/** A laptop that's asleep can take a minute to say so, so nothing of his waits for these. */
+let asking: Promise<unknown> | undefined;
+const others = () => asking ??= Promise.all(hosts.filter(h => h.theirs).map(h => pull(h).catch(() => {}))).finally(() => { asking = undefined; theirsAt = Date.now(); });
+async function pull({ host, env, theirs: away }: typeof hosts[0]) {
+	const t3 = directory.t3, now = Date.now(), list = away ? theirs : rows, at = env ? { environmentId: env } : {}, whole = now - (wholeAt.get(host) ?? 0) > 86_400_000, seen = new Set<string>(), had = [...list].filter(([, r]) => r.host === host);
+	const names = new Map<string, string>((await t3.call("t3_project_list", { ...at, limit: 100 })).projects.map((p: any) => [p.id, p.title]));
+	for (let cursor = 0;;) {
+		const page = await t3.call("t3_thread_list", { ...at, allProjects: true, includeSubagents: false, limit: 100, cursor });
+		for (const t of page.threads) {
+			const m = /\/(?:v2|threads)\/([^/]+)\//.exec(t.link ?? ""), e = m ? decodeURIComponent(m[1]) : env; if (!e || t.parentThreadId) continue;
+			const id = key(e, t.threadId), old = list.get(id), at = Date.parse(t.updatedAt), created = Date.parse(t.createdAt) || undefined; seen.add(id);
+			if (!old || old.at !== at || old.created !== created || old.title !== t.title || old.status !== t.status || old.projectId !== t.projectId || old.settled !== t.settled || old.archived !== t.archived) { list.set(id, { ...old, env: e, host, id: t.threadId, title: t.title, project: names.get(t.projectId) ?? old?.project ?? "", projectId: t.projectId, settled: t.settled, archived: t.archived, at, created, status: t.status, by: isHis(t) ? undefined : t.startedBy.displayName || "someone else", person: person(t.startedBy), ...(t.group && { group: t.group.name }) }); if (!away) stale = saved = true; }
+		}
+		if (!(page.nextCursor > cursor) || !whole && had.length) break;
+		cursor = page.nextCursor;
+	}
+	if (whole) { wholeAt.set(host, now); for (const [id] of had) if (!seen.has(id)) { list.delete(id); stale ||= !away; } }
+	if (!away) return;
+	// Older threads don't say who started them. On a teammate's own machine that's nearly always its owner.
+	const all = [...list.values()].filter(r => r.host === host), count = new Map<string, number>(); for (const r of all) if (r.by && r.person) count.set(r.person.id, (count.get(r.person.id) ?? 0) + 1);
+	const top = [...count].sort((a, b) => b[1] - a[1])[0]?.[0], owner = all.find(r => r.person?.id === top)?.person;
+	for (const r of all) if (!r.person) { r.person = owner; r.by = owner?.name ?? "someone else"; }
+}
+const person = (p?: { personId?: string; displayName?: string } | null): Person | undefined => p?.personId ? { id: p.personId, name: p.displayName || p.personId } : undefined;
 /** What each thread is about: how it began. Read once, one at a time, newest first. */
 let reading = false;
 async function abouts() {
@@ -329,7 +343,7 @@ export function likely(a: Asked, n = 20): Item[] {
 	return out;
 }
 const his = (r?: Row): r is Row => !!r && !r.by && !r.archived && (!r.host || peers.includes(r.host));
-const asThread = (r: Row): Thread => ({ threadId: r.id, host: r.host, ...r.host && { environmentId: r.env }, project: r.project, projectId: r.projectId ?? "", title: r.title, root: "", link: key(r.env, r.id), settled: r.settled });
+const asThread = (r: Row): Thread => ({ threadId: r.id, host: r.host, ...r.host && { environmentId: r.env }, project: r.project, projectId: r.projectId ?? "", title: r.title, root: "", link: key(r.env, r.id), settled: r.settled, ...r.by && { by: r.by }, ...r.app && { app: r.app } });
 /** Threads with the title shown in T3. A long one is cut short with "…". Two can have the same one, and then only he can say which. */
 export function titled(title: string) {
 	const long = title.endsWith("…") ? title.slice(0, -1) : undefined;
@@ -337,9 +351,9 @@ export function titled(title: string) {
 }
 /** The thread T3 itself says he's on, even one too new for the list. */
 export function threadAt(t: { environmentId: string; threadId: string; title: string; project?: string; sideChat?: boolean }): Thread {
-	const r = rows.get(key(t.environmentId, t.threadId)); if (his(r)) return { ...asThread(r), title: t.title };
+	const id = key(t.environmentId, t.threadId), r = rows.get(id), by = (r ?? theirs.get(id))?.by; if (his(r)) return { ...asThread(r), title: t.title };
 	const near = [...rows.values()].find(r => r.env === t.environmentId);
-	return { threadId: t.threadId, host: near?.host ?? "", ...!(near && !near.host) && { environmentId: t.environmentId }, project: t.project ?? "", projectId: "", title: t.title, root: "", link: key(t.environmentId, t.threadId), ...t.sideChat && { side: true } };
+	return { threadId: t.threadId, host: near?.host ?? "", ...!(near && !near.host) && { environmentId: t.environmentId }, project: t.project ?? "", projectId: "", title: t.title, root: "", link: id, ...t.sideChat && { side: true }, ...by && { by } };
 }
 /** Where a new thread goes, by the name of a project or a group. A group's threads are started in the project most of them are in. */
 export function homes(name: string, near?: Thread): Home[] {
@@ -395,6 +409,53 @@ export function jobThreads(name: string, except?: Thread) {
 	}
 	const near = fits(words, allowed("thread")).filter(f => f.said >= .65).map(f => rows.get(f.item.place.id)).filter(own);
 	return { choices: near.slice(0, 4).map(asThread) };
+}
+
+// ---- every thread there is, a teammate's too
+export const threadKey = key;
+export const threadOf = asThread;
+export const allThreads = () => [...rows.values(), ...theirs.values()];
+/** The machines to look on. A teammate's own only when he named one. */
+export const machines = (away: boolean) => hosts.filter(h => away || !h.theirs);
+/** What's new on teammates' machines, as far as they answer in time. */
+export async function lookAway(ms: number) { if (Date.now() - theirsAt > 15_000) await Promise.race([others(), Bun.sleep(ms)]); }
+const people = () => [...new Map(allThreads().flatMap(r => r.person ? [[r.person.id, r.person] as const] : [])).values()];
+export const teammates = () => people().filter(p => !isOwner(p.id)).map(p => p.name);
+/** Who he means by a name as it was heard: Rick is Rik, and Sam is Samuel. */
+export function whoIs(name: string): Person[] {
+	const find = (said: string) => {
+		const w = tokens(said); if (!w.length) return [];
+		const like = (a: string, b: string) => a === b ? 1 : a.length > 2 && b.length > 2 && (b.startsWith(a) || a.startsWith(b) || sound(a) === sound(b)) ? .9 : close(a, b);
+		const all = people().map(p => ({ p, fit: Math.min(...w.map(a => Math.max(...tokens(`${p.id} ${p.name}`).map(b => like(a, b))))) })).filter(x => x.fit >= .8), top = Math.max(...all.map(x => x.fit));
+		return all.filter(x => x.fit === top).map(x => x.p);
+	};
+	const said = name.replace(/['’]s\b/g, ""), got = find(said); return got.length ? got : find(said.replace(/s$/i, ""));
+}
+/** "Nick's thread on the budget": a teammate's, which none of his own should stand in for. */
+function teammatesOne(words: string) {
+	if (!/\b(?:threads?|sessions?|conversations?|agents?|one)\b/i.test(words)) return false;
+	const names = [...words.matchAll(/\b([\p{L}]{3,})['’]s (?=(?:[\p{L}\p{N}'’-]+ ){0,5}?(?:threads?|sessions?|conversations?|agents?|one)\b)|\b(?:threads?|one) (?:by|from) ([\p{L}]{3,})/giu)].map(m => m[1] ?? m[2]);
+	return names.some(n => { const who = whoIs(n); return who.length > 0 && !who.some(p => isOwner(p.id)); });
+}
+const bags = new WeakMap<Row, { name: string[]; near: string[]; about: Set<string> }>();
+/** "DUDU28" is also "DUDU", and "Boat House" also "Boathouse". */
+const spelt = (s: string) => { const t = tokens(s); return [...t, ...t.flatMap((w, i) => [.../^(\p{L}{3,})\d+$/u.exec(w)?.slice(1) ?? [], ...i ? [t[i - 1] + w] : []])]; };
+/** How much of what he said each thread has, from 0 to 1, by its title, project, group and how it began. "|" separates other wordings. */
+export function scan(query: string, all: Row[]): Map<Row, number> {
+	const out = new Map<Row, number>();
+	for (const wording of query.split("|")) {
+		const q = [...new Set(tokens(wording))].filter(w => !SMALL.has(w) && !/^(?:threads?|t3|newest|latest|recent|most)$/.test(w)); if (!q.length) continue;
+		const like = (w: string) => { const heard = new Map(similar(w)); return (t: string) => { let s = heard.get(t); if (s === undefined) heard.set(t, s = vocab.has(t) ? 0 : close(w, t)); return s; }; };
+		const one = q.map(like), two = q.slice(1).map((w, i) => like(q[i] + w));
+		const got = all.map(r => {
+			let b = bags.get(r); if (!b) bags.set(r, b = { name: spelt(r.title), near: spelt(`${r.project} ${r.group ?? ""}`), about: new Set(tokens(r.about ?? "").map(stem)) });
+			const most = (f: (t: string) => number) => Math.max(0, ...b.name.map(f), ...b.near.map(t => .9 * f(t))), pair = two.map(most);
+			return q.map((w, i) => Math.max(most(one[i]), pair[i] ?? 0, pair[i - 1] ?? 0, b.about.has(stem(w)) ? .6 : 0));
+		});
+		const weight = q.map((_, i) => Math.log(1 + all.length / (1 + got.filter(g => g[i] > .5).length))), total = weight.reduce((a, b) => a + b, 0) || 1;
+		for (const [n, r] of all.entries()) { const s = got[n].reduce((t, g, i) => t + g * weight[i], 0) / total; if (s > (out.get(r) ?? 0)) out.set(r, s); }
+	}
+	return out;
 }
 
 /** When he describes a page in conversation, give the brain likely titles with his words. It sees the
@@ -459,6 +520,7 @@ export async function goTo(words: string, context: { recent: Place[]; sidebar?: 
 async function find(words: string, context: { recent: Place[]; sidebar?: string[] }, signal: AbortSignal): Promise<Answer> {
 	if (!items.length) await fresh();
 	const a = parse(words); if (!a || byDiscussion(a)) return;
+	if (!a.recent && teammatesOne(words) && !exact(a.words)) return; // the brain asks T3 whose is whose
 	if (a.recent) { const p = context.recent.find(p => !a.kind || (a.kind === "web" ? p.kind === "tab" || p.kind === "page" : p.kind === a.kind)); return p && { open: p }; }
 	if (!a.told) { const r = byName(a); if (r || a.weak || /(?:\.| dot )(?:com|io|dev|net|org|ai|app)$/.test(a.words)) return r; if (!a.kind && tokens(a.words).filter(w => !SMALL.has(w)).length < 2 && !(fits(tokens(a.words), allowed(a.kind))[0]?.said > .5)) return; }
 	// A visible T3 row can disambiguate a spoken prefix. Match against real indexed
@@ -494,6 +556,8 @@ export function pick(words: string, ties: Place[]): Place | undefined {
 	// Every word exactly right beats one that only sounds alike: github and gitlab.
 	return all[0].fit >= .8 && (all[0].fit - (all[1]?.fit ?? 0) > .15 || all[0].fit > .999 && !(all[1]?.fit > .999)) ? all[0].p : undefined;
 }
+/** T3 was told which thread to show; this puts its window in front of him. */
+export const showT3 = async () => { if (MAC && process.env.RIFF_OPEN !== "0") await hand.run(`app.doShellScript("open -b com.t3tools.t3code.pi"); return true;`, 6000).catch(() => {}); };
 export async function openPlace(p: Place, signal: AbortSignal): Promise<{ out: string; failed?: boolean }> {
 	if (p.kind === "tab" || p.kind === "page") return openPage(p.id, signal);
 	const m = /^t3-thread:\/\/v2\/([^/]+)\/([^/]+)$/.exec(p.id);
