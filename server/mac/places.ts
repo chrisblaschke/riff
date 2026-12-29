@@ -380,18 +380,18 @@ export function homes(name: string, near?: Thread): Home[] {
 	}
 	const top = Math.max(...found.map(f => f.rank)); return found.filter(f => f.rank === top).slice(0, 4).map(f => f.home);
 }
-/** A name with its spaces, capitals and small words gone. */
-export const compact = (s: string) => tokens(s).filter(w => !SMALL.has(w)).join("");
+/** A name with its spaces and capitals gone. */
+export const compact = (s: string) => tokens(s).join("");
 /** His threads in the project or group with just this name: open ones first, then any that are for feedback, then the newest. */
 export function projectThreads(name: string) {
 	const want = compact(name); if (!want || want === "noproject") return [];
 	const last = (r: Row) => +!!r.settled * 2 + +!/feedback/i.test(r.title);
 	return [...rows.values()].filter(r => his(r) && (compact(r.project) === want || !!r.group && compact(r.group) === want)).sort((a, b) => last(a) - last(b) || b.at - a.at).map(asThread);
 }
-/** One exact thread, with its title now. `saved` is what was known of it, for before the list is in. Undefined once it's archived. */
+/** One exact thread, with its title now. `saved` is what was known of it, for before the list is in. Undefined once it's archived, or if it's a teammate's. */
 export function threadById(id: string, env?: string, saved?: Thread): Thread | undefined {
-	const r = [...rows.values()].find(r => r.id === id && (!env || r.env === env)); if (r?.archived) return;
-	return his(r) ? asThread(r) : saved ?? (env ? threadAt({ environmentId: env, threadId: id, title: "Riff feedback" }) : { threadId: id, host: "", project: "", projectId: "", title: "Riff feedback", root: "" });
+	const r = allThreads().find(r => r.id === id && (!env || r.env === env));
+	return r ? his(r) ? asThread(r) : undefined : saved ?? (env ? threadAt({ environmentId: env, threadId: id, title: "Riff feedback" }) : { threadId: id, host: "", project: "", projectId: "", title: "Riff feedback", root: "" });
 }
 /** Sending is less forgiving than opening. A sound-alike can be offered, never sent to.
  *  Use the same warm index, including the project: the title can change while he's talking. */

@@ -4,11 +4,15 @@ import { rmSync } from "node:fs";
 
 mock.module("../server/vad.ts", () => ({ FRAME: 512, Vad: { create: async () => ({ async score(pcm: Int16Array) { return pcm[0] ? 1 : 0; }, reset() {} }) } }));
 mock.module("../server/pocket.ts", () => ({ RATE: 24000, async *speak() {} }));
+// Off, these are as quiet as with nothing installed, as other test files share them. Sound is one number: 7 is his recording, 8 him today, 9 someone else.
+const ears = { on: false, text: "" }, real = { ...await import("../server/mac/speaker.ts") };
+mock.module("../server/ears/index.ts", () => ({ listening: () => () => {}, earsWarm: () => ears.on, warmEars: async () => {}, hear: (start: number) => ears.on ? { push: async () => ({ text: ears.text, words: ears.text.split(" ").map((text, i) => ({ text, ms: start + i * 300 })), final: true, ended: .9 }), close() {} } : undefined }));
+mock.module("../server/mac/speaker.ts", () => ({ ...real, voice: async (pcm: Int16Array) => ears.on ? new Float32Array(({ 7: [1, 0], 8: [.8, .6], 9: [0, 1] } as any)[pcm.find(x => x !== 0)!]) : undefined }));
 const { MacSession } = await import("../server/mac/session.ts");
 const { Brain } = await import("../server/mac/brain.ts");
 const { Worker } = await import("../server/mac/worker.ts");
-const { feedback } = await import("../server/mac/feedback.ts");
-const { meant, onlyWhere } = await import("../server/mac/where.ts");
+const { feedback, paused } = await import("../server/mac/feedback.ts");
+const { directJob, meant, onlyWhere } = await import("../server/mac/where.ts");
 const { load } = await import("../server/mac/places.ts");
 
 const now = Date.now(), row = (id: string, title: string, project: string, more = {}) => ({ id, title, project, projectId: "p-" + project, env: "local", host: "", at: now - 3_600_000, ...more });
@@ -16,14 +20,14 @@ const rows = [row("riff1", "Upkeep", "Voice"), row("riff2", "Riff ideas", "Voice
 const dir = `/tmp/riff-feedback-${process.pid}`, KILN = { id: 5, app: "Google Chrome", url: "https://kiln-timer.example/", title: "Firing" }, NOTES = { id: 4, app: "Notes" };
 const until = async (f: () => unknown, ms = 4000) => { const end = Date.now() + ms; while (!f() && Date.now() < end) await Bun.sleep(5); expect(!!f()).toBe(true); };
 afterAll(() => { rmSync(dir, { recursive: true, force: true }); delete process.env.RIFF_FEEDBACK_THREAD; });
-beforeEach(async () => { rmSync(dir, { recursive: true, force: true }); process.env.RIFF_FEEDBACK_THREAD = "local/riff1"; await load({ rows, pages: [], apps: [], now }); });
+beforeEach(async () => { rmSync(dir, { recursive: true, force: true }); process.env.RIFF_FEEDBACK_THREAD = "local/riff1"; await load({ rows, pages: [], apps: [], now }); ears.on = false; });
 
 function setup({ heard = "", rounds = [] as any[], question = undefined as any } = {}) {
-	const sent: { to: string; text: string }[] = [], read: string[] = [], asked: any[][] = [], messages: any[] = [];
+	const sent: { to: string; text: string }[] = [], read: string[] = [], asked: any[][] = [], messages: any[] = [], out = { slow: 0, owner: "" };
 	const t3 = { async call(name: string, a: any): Promise<any> {
 		if (name === "t3_thread_wait") return new Promise(() => {});
-		if (name === "t3_thread_read") { read.push(a.threadId); return { thread: { title: rows.find(r => r.id === a.threadId)?.title, status: "running" }, items: [{ type: "assistant_message", text: "The fix is live." }] }; }
-		if (name === "t3_thread_send") { sent.push({ to: a.threadId, text: a.message }); return { threadId: a.threadId, runId: "r" + sent.length, delivery: "started", link: `t3-thread://v2/local/${a.threadId}` }; }
+		if (name === "t3_thread_read") { read.push(a.threadId); return { thread: { ...out.owner && { startedBy: { personId: out.owner } }, title: rows.find(r => r.id === a.threadId)?.title, status: "running" }, items: [{ type: "assistant_message", text: "The fix is live." }] }; }
+		if (name === "t3_thread_send") { await Bun.sleep(out.slow); sent.push({ to: a.threadId, text: a.message }); return { threadId: a.threadId, runId: "r" + sent.length, delivery: "started", link: `t3-thread://v2/local/${a.threadId}` }; }
 		if (name === "t3_thread_launch") throw Error("never a new thread");
 		return { threads: [] };
 	} };
@@ -44,15 +48,22 @@ function setup({ heard = "", rounds = [] as any[], question = undefined as any }
 	const captions = () => messages.filter(m => m.type === "caption").map(m => m.text as string);
 	const says = async (words: string, front?: any) => { if (front) look(front); const was = messages.length; send({ type: "typed", text: words }); await until(() => messages.slice(was).findLast(m => m.type === "state")?.state === "idle"); await Bun.sleep(20); };
 	const frames = (n: number, loud: boolean) => { for (let i = 0; i < n; i++) mac.receive(new Uint8Array(640).fill(loud ? 7 : 0)); };
-	return { worker, mac, sent, read, asked, messages, captions, says, look, select: (id: string) => { selected = id; }, choose: (n: number) => send({ type: "choice", id: messages.findLast(m => m.options?.length).id, n }), aloud: (words: string) => { state.heard = words; frames(30, true); frames(40, false); } };
+	return Object.assign(out, { brain, worker, mac, sent, read, asked, messages, captions, says, look, select: (id: string) => { selected = id; }, choose: (n: number) => send({ type: "choice", id: messages.findLast(m => m.options?.length).id, n }), aloud: (words: string) => { state.heard = words; frames(30, true); frames(40, false); } });
 }
 
-test("only feedback he's giving counts, not the word", () => {
-	const known = (n: string) => /^(?:riff|kiln timer|jam)$/i.test(n), of = (s: string) => { const f = feedback(s, known); return f && [f.kind, f.app].filter(Boolean).join(" "); };
-	for (const [said, is] of [["Feedback: the caption covers the button.", "send"], ["Feedback, then the caption covers the button", "send"], ["Hey Riff, feedback, don't open a new tab and then close it.", "send"], ["feedback make the caption bigger", "send"], ["Riff feedback the orb is too big", "send Riff"],
-		["Feedback on Jam: the kits jump", "send Jam"], ["Feedback about the Kiln Timer the dial sticks", "send Kiln Timer"], ["feedback for the Jam app, the kits jump", "send Jam"], ["Jam feedback, the kits jump", "send Jam"], ["Feedback on Sundial: it's slow", "send Sundial"], ["Feedback on the menu: it's too wide", "send"], ["Feedback: form fields lose focus", "send"],
-		["Feedback.", "what"], ["Feedback on Jam.", "what Jam"], ["How's my feedback going?", "status"], ["Any update on the Jam feedback?", "status Jam"], ["How's the feedback on Jam going?", "status Jam"], ["Send feedback on Sundial to this thread.", "pin Sundial"], ["Use this thread for Jam feedback", "pin Jam"],
-		["feedback form", undefined], ["Feedback from Sam says it's slow", undefined], ["Open the feedback page", undefined], ["Send that as feedback to this thread", undefined], ["Feedback we got was good", undefined], ["Tell Sam thanks for the feedback", undefined], ["Feedback, the orb is, never mind", undefined], ["How's the Sundial feedback going?", undefined]] as const) expect([said, of(said)]).toEqual([said, is]);
+test("only feedback he's giving, plainly, skips the model", () => {
+	const known = (n: string) => /^(?:riff|kiln timer|sundial)$/i.test(n), of = (s: string) => { const f = feedback(s, known); return f && [f.kind, f.app].filter(x => !!x).join(" "); };
+	for (const [said, is] of [["Feedback: the caption covers the button.", "send"], ["Feedback, then the caption covers the button", "send"], ["Hey Riff, feedback, don't open a new tab and then close it.", "send"], ["Feedback: form fields lose focus", "send"], ["Feedback on this page: it's slow", "send"],
+		["Riff feedback, the orb is too big", "send Riff"], ["Feedback on Sundial: the hands jump", "send Sundial"], ["feedback for the Sundial app, the hands jump", "send Sundial"], ["Kiln timer feedback, the bell is loud", "send Kiln timer"], ["Okay, Riff feedback: it's slow", "send Riff"], ["Hey Riff, Riff feedback: it's slow", "send Riff"], ["Riff's feedback: it's slow", "send Riff"], ["Sundial's feedback: it's slow", "send Sundial"], ["Riff, feedback: it's slow", "send"],
+		["Feedback.", "what"], ["Feedback on Sundial.", "what Sundial"], ["How's my feedback going?", "status"], ["Any update on the Sundial feedback?", "status Sundial"], ["How's the feedback on Sundial going?", "status Sundial"], ["Send feedback on Tide Tables to this thread.", "pin Tide Tables"], ["Use this thread for Sundial feedback", "pin Sundial"]] as const) expect([said, of(said)]).toEqual([said, is]);
+	for (const said of ["feedback form", "Feedback from Sam says it's slow", "Open the feedback page", "Send that as feedback to this thread", "Feedback modal is clipped.", "Feedback doesn't load.", "Tell Sam thanks for the feedback", "Feedback, the orb is, never mind", "Feedback, don't send that.", "How's the Tide Tables feedback going?",
+		"Feedback on the design doc needs to be sent.", "Feedback about the plan is in Slack.", "Feedback on Sundial Live: it freezes", "Feedback on Sundial needs to be sent.", "Is that Riff feedback?", "For Riff feedback, use Slack.", "With Riff feedback, it's easy."]) expect([said, of(said)]).toEqual([said, undefined]);
+});
+
+test("a pause is heard in the sound when the quick words leave it out", () => {
+	const pcm = new Int16Array(16 * 2000).fill(3000), words = [{ text: "Feedback", ms: 5000 }, { text: "form", ms: 5900 }, { text: "fields", ms: 6200 }];
+	expect(paused(words, pcm, 5000)).toBe("Feedback form fields"); pcm.fill(20, 16 * 500, 16 * 850); expect(paused(words, pcm, 5000)).toBe("Feedback, form fields");
+	pcm.fill(3000).fill(20, 16 * 500, 16 * 640); expect(paused(words, pcm, 5000)).toBe("Feedback form fields"); // only the end of a "k"
 });
 
 test("feedback goes to Riff's own thread by id, whatever is in front and wherever the last job went, with no model", async () => {
@@ -79,7 +90,7 @@ test("another app's feedback: asked once, then straight there, and by voice to a
 });
 
 test("feedback alone asks what, and the answer is sent; how it's going reads that thread", async () => {
-	const a = setup({ rounds: ["The fix is live."] });
+	const a = setup({ rounds: [[{ type: "function_call", call_id: "j", name: "job", arguments: JSON.stringify({ thread: "feedback" }) }], "The fix is live."] });
 	await a.says("Feedback."); expect(a.sent).toEqual([]); expect(a.messages.some(m => m.question === "What’s the feedback?")).toBe(true);
 	await a.says("The delete button is hidden."); expect(a.sent).toEqual([{ to: "riff1", text: expect.stringContaining("The delete button is hidden.") }]);
 	a.read.length = 0; await a.says("How's my feedback going?"); a.mac.close();
@@ -93,6 +104,30 @@ test("spoken feedback waits for his exact words, and moving it to Riff's thread 
 	const b = setup({ rounds: [job({ thread: "riff feedback", redirect: true }), "Moved."] });
 	await b.worker.start("The bar is too wide.", {}, new AbortController().signal, undefined, { thread: "Tide tables" });
 	await b.says("No, that was Riff's."); b.mac.close(); expect(b.sent.map(s => s.to)).toEqual(["other", "riff1"]); expect(b.sent[1].text).toContain("The bar is too wide.");
+});
+
+test("his own voice sends at once; anyone else's, or words that turn out not to be feedback, never stay sent", async () => {
+	const said = "Feedback, the kits jam.", run = async (voice: number, second: object, { wait = 60, slow = 0 } = {}) => {
+		const a = setup({ rounds: ["No."] }); ears.on = true; ears.text = said;
+		a.brain.turns.push({ at: Date.now(), his: true, audio: new Int16Array(32_000).fill(7), items: [], heard: "hello" } as any);
+		const heard = Promise.withResolvers<any>(); (a.brain as any).hear = () => heard.promise; a.slow = slow;
+		for (let i = 0; i < 110; i++) a.mac.receive(new Uint8Array(new Int16Array(320).fill(i < 70 ? voice : 0).buffer));
+		await Bun.sleep(1000); const first = a.sent.length; setTimeout(() => heard.resolve({ voice: "his", to: "riff", words: said, ...second }), wait); await Bun.sleep(wait + 700); if (!slow) a.mac.close(); return { a, first, state: a.worker.sends.last?.state };
+	};
+	const mine = await run(8, {}); expect([mine.first, mine.a.sent.length, mine.state]).toEqual([1, 1, "sent"]);
+	const better = await run(8, { words: "Feedback, the kits jump." }); expect(better.a.sent.map(s => /the kits (\w+)/.exec(s.text)![1])).toEqual(["jam", "jump"]);
+	// The better words come while the first are still on their way to T3.
+	const during = await run(8, { words: "Feedback, the kits jump." }, { wait: 0, slow: 1500 }); expect(during.first).toBe(0);
+	await until(() => during.a.sent.length === 2); expect(during.a.sent[1].text).toContain("the kits jump"); during.a.mac.close();
+	for (const second of [{ words: "Feed bags are on sale." }, { voice: "else" }, { voice: "unknown", to: "other" }]) { const r = await run(8, second); expect([second, r.first, r.a.sent.length, r.state]).toEqual([second, 1, 1, "back"]); expect(r.a.captions().some(c => /wasn’t feedback|didn’t sound/.test(c))).toBe(true); }
+	for (const second of [{ voice: "else", to: "riff" }, { voice: "unknown", to: "other" }, { voice: "unknown", to: "unsure" }]) { const r = await run(9, second); expect([second, r.a.sent.length]).toEqual([second, 0]); }
+}, 30_000);
+
+test("a teammate's thread never becomes the one for feedback", async () => {
+	await load({ rows: [...rows, row("hers", "Dial notes", "Shared", { by: "Sam" })], pages: [], apps: [], now }); const a = setup();
+	a.select("hers"); await a.says("Send feedback on Kiln Timer to this thread."); expect(a.worker.feedback.named("kiln timer feedback")).toBeUndefined();
+	a.select("menu"); a.owner = "sam"; await a.says("Send feedback on Kiln Timer to this thread."); expect(a.worker.feedback.named("kiln timer feedback")).toBeUndefined(); // the list doesn't say, T3 does
+	process.env.RIFF_FEEDBACK_THREAD = "local/hers"; await a.says("Riff feedback, the bar is wide."); a.mac.close(); expect(a.sent).toEqual([]);
 });
 
 test("words heard better a moment later replace what hasn't been read, or follow it", async () => {
@@ -113,5 +148,6 @@ test("\"the correct thread\" is no thread's name, so his last one stands", async
 	for (const w of ["Tell the Menu page thread to use blue.", "Tell the Menu page thread to use bold."]) await a.worker.start(w, {}, signal, undefined, { thread: "Menu page" });
 	await a.worker.start(said, {}, signal, undefined, { thread: "last" }); a.mac.close(); expect(a.sent.map(s => s.to)).toEqual(["menu", "menu", "menu"]);
 	for (const w of ["correct", "proper", "appropriate", "most relevant", "existing"]) { expect(meant(`Send it to the ${w} thread.`)).toBeUndefined(); expect(meant(`Tell the ${w} thread to stop.`)).toBeUndefined(); expect(onlyWhere(`The ${w} thread.`)).toBeUndefined(); }
+	expect(directJob("Send that to the other thread.")).toBe("other");
 	expect(meant("Send it to the Map corrections thread.")).toEqual({ to: "named", name: "Map corrections" });
 });

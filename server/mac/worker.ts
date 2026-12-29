@@ -212,7 +212,13 @@ export class Worker {
 		const [read, projects] = await Promise.all([t3.call("t3_thread_read", { threadId: t.threadId, limit: 1, runLimit: 1 }, signal), t3.call("t3_project_list", { limit: 200 }, signal)]);
 		return (read.thread.worktreePath ?? projects.projects.find((p: any) => p.id === read.thread.projectId)?.workspaceRoot) as string | undefined;
 	}
-	selected(r: Route) { return this.#selected(r, true); }
+	/** The thread he has selected, if T3 says it's his own, to keep sending things to. */
+	async selected(r: Route) { return this.own(await this.#selected(r, true)); }
+	async own(to: Thread) {
+		mayWrite(to); if (to.side) throw new Error("Nothing set. That's a side chat, so ask him to open a main thread.");
+		const t = (await this.dir.t3.call("t3_thread_read", { threadId: to.threadId, ...to.environmentId && { environmentId: to.environmentId }, limit: 1 })).thread;
+		if (!t || t.archived || t.parentThreadId || !isHis(t)) throw new Error("Nothing set. That isn't one of his own open threads. Ask which one to use."); return to;
+	}
 	/** The thread he has selected in T3, and never a guess at it. If he changed it while talking, only he knows which he meant. */
 	async #selected(r: Route, main = false): Promise<Thread> {
 		const seen = await r.seen?.(), of = (s?: AppState): Spot | null | undefined => s && (main ? s.main ?? s.thread : s.thread);

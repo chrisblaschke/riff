@@ -71,7 +71,7 @@ export function directJob(words?: string) {
 	const m = /^(?:(?:tell|ask|message) |(?:pass|send|relay|forward) (?:it|this|that)(?: along)? to )(?:(?:the|my) )?(?:t(?:3| three) )?([\p{L}\p{N}][\p{L}\p{N} .'’_-]{0,60}?) (?:t3 )?thread\b(.*)$/iu.exec(s);
 	if (!m || /^(?: for| about| called| named| with| in | that has| that was)/i.test(m[2]) || /\b(?:and|to|or|as|from|an?|new|side)\b/i.test(m[1])) return;
 	if (/^(?:tell|ask|message) /i.test(s) && !/\w/.test(m[2])) return;
-	return /^this$/i.test(m[1]) ? "here" : /^(?:that|same)$/i.test(m[1]) ? "that" : vague(m[1]) ? undefined : m[1];
+	return /^this$/i.test(m[1]) ? "here" : /^(?:that|same)$/i.test(m[1]) ? "that" : vague(m[1]) && !/^other$/i.test(m[1]) ? undefined : m[1];
 }
 
 /** How he puts right what he just sent. place: that was the wrong thread. words: he was misheard, so it's about the same one unless he names

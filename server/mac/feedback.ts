@@ -3,7 +3,7 @@
 // ids, so neither a similar title nor whatever he sent last can catch it. Apps are matched with his T3 projects by name, never by a list.
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { called, compact, jobThreads, projectThreads, threadById, threadPlace } from "./places.ts";
+import { called, compact, jobThreads, projectThreads, threadById, threadPlace, titled } from "./places.ts";
 import { plain, Which, type Held } from "./where.ts";
 import type { Thread } from "../t3/threads.ts";
 
@@ -12,40 +12,38 @@ export type Feedback = { kind: "send" | "what" | "status" | "pin"; /** The app h
 export type About = { key: string; name: string; apart?: boolean };
 export type Front = { app?: string; url?: string; title?: string; /** The folder of a site Riff is connected to. */ project?: string };
 
-/** Without a pause after it, "feedback" before one of these is a thing he's talking about: a form, or what someone else said. */
-const NOUN = /^(?:(?:forms?|pages?|buttons?|tabs?|threads?|loops?|from|is|isn['’]?t|was|wasn['’]?t|were|are|aren['’]?t|has|have|had|says?|said|looks?|sounds?|seems?|emails?|docs?|documents?|surveys?|links?|widgets?|box|boxes|sections?|sessions?|requests?|meetings?|calls?|channels?|tools?|system|process|board|menu|items?|folders?|files?|reports?|notes?|goes|went|should|will|would|to|in|into|and|or|of|at|by|with|given|we|they|he|she)\b|(?:i|you|it)(?:['’]ve| have| just)? (?:got|gave|get|give|received|heard|sent|wrote|left|had)\b)/i;
-const LEAD = "(?:(?:some|more|another|here['’]?s|a bit of|piece of) )*";
-const ENDS = /\b(?:never ?mind|forget (?:it|that)|(?:scratch|cancel) that)\W*$/i;
-const RIFF = /^(?:\W|hey |okay |ok |so |um |uh |and |please |no |actually )*rif[ft]['’]?s? feedback\b/i;
-const HOW = /^(?:how(?:['’]?s| is| are|['’]?re)|what(?:['’]?s| is) (?:the (?:status|latest|progress|news) (?:of|on|with)|happening (?:with|to)|going on with)|where(?:['’]?s| is| are)|(?:is there )?any(?:thing new| updates?| news| progress) (?:on|with|about)|(?:the )?status (?:of|on)|check (?:in )?on|did (?:you|they|it|t3|the agent) (?:fix|do|finish|ship|get(?: to)?|see)|is|has|was) (?:(?:all )?(?:my|the|that|our) )?(?:(.+?) )?feedback\b(?: (?:on|for|about) (.+?))?(?: (?:going|coming(?: along)?|doing|done|been|fixed|ready|finished|shipped|live|read|at|yet|so far|now|today|items?|stuff|please))*\W*$/i;
+const ENDS = /\b(?:never ?mind|forget (?:it|that|about it)|(?:scratch|cancel) that|don['’]?t (?:bother|send (?:it|that)|do (?:it|that)))\W*$/i;
+const RIFF = /^(?:\W|(?:hey|okay|ok|so|um|uh|and|please|no|actually)\b|rif[ft],)*rif[ft]['’]?s? feedback\b/i;
+/** The word, an app before or after it, and then a pause or the end. */
+const GIVEN = /^(?:(?:the |my )?([^,.:;!?…—–]+?) )?feedback(?: (?:on|for|about|regarding) (?:the |my )?([^,.:;!?…—–]+?))?(?:\s*(?:[,.:;!?…—–]| -)+\s*(.*))?$/is;
+const bare = (app: string) => app.replace(/['’]s$/, "").replace(/^(?:the|my) | (?:app|site|website|page|project)$/gi, "").replace(/['’]s$/, "");
+/** Whether the better listen still made it out to be feedback. */
+export const still = (said: string) => /^(?:\S+\s+){0,7}\W*feed ?back\b/i.test(said) && !ENDS.test(said);
+/** What he said with a comma wherever he paused, by the sound itself: the quick listen leaves most out, and "feedback, form fields jump" isn't "feedback form". */
+export function paused(words: { text: string; ms: number }[], pcm: Int16Array, start: number) {
+	const F = 160, quiet = (from: number, to: number) => { // the longest silence in there, in ms
+		const a = pcm.subarray(Math.max(0, (from - start) * 16), Math.max(0, (to - start) * 16)), loud: number[] = [];
+		for (let i = 0; i + F <= a.length; i += F) { let e = 0; for (let j = i; j < i + F; j++) e += a[j] ** 2; loud.push(Math.sqrt(e / F)); }
+		const low = Math.max(...loud) / 10; let most = 0, n = 0; for (const v of loud) most = Math.max(most, n = v < low ? n + 1 : 0); return most * 10;
+	};
+	// Where a word starts is only known to about 0.2 s. A "k" or a "b" closes for up to 150 ms.
+	return words.map((w, i) => w.text + (words[i + 1] && i < 12 && !/[^\p{L}\p{N}]$/u.test(w.text) && quiet(w.ms + 150, words[i + 1].ms + 250) >= 180 ? "," : "")).join(" ");
+}
+const HOW = /^(?:how(?:['’]?s| is| are|['’]?re)|what(?:['’]?s| is) (?:the (?:status|latest|progress|news) (?:of|on|with)|happening (?:with|to)|going on with)|where(?:['’]?s| is| are)|(?:is there )?any(?:thing new| updates?| news| progress) (?:on|with|about)|(?:the )?status (?:of|on)|check (?:in )?on|did (?:you|they|it|t3|the agent) (?:fix|do|finish|ship|get(?: to)?|see)|is|has|was) (?:(?:all )?(?:my|the|our) )?(?:(.+?) )?feedback\b(?: (?:on|for|about) (.+?))?(?: (?:going|coming(?: along)?|doing|done|been|fixed|ready|finished|shipped|live|read|at|yet|so far|now|today|items?|stuff|please))*\W*$/i;
 const PIN = [/^(?:send|put|route|point|direct|keep|have)(?: (?:all|any|my|the|future|of|other))* (?:(.+?) )?feedback(?: (?:on|for|about) (.+?))?(?: (?:goes?|going))? (?:to|in|into) (?:this|the (?:current|open|selected))(?: t3)? (?:thread|one|chat|agent)(?: from now on)?\W*$/i,
 	/^(?:use|make) this(?: t3)? (?:thread|one|chat) (?:for|the)(?: (?:all|any|my|the))* (?:(.+?) )?feedback(?: thread)?(?: (?:on|for|about) (.+?))?(?: from now on)?\W*$/i];
 
-/** What he means by feedback, by his words alone. Undefined when it's only a word in something else. `known`: an app that has a thread or a project. */
+/** What he means by feedback, by his words alone. Only plain cases: he starts with it and pauses, and an app he names is `known`, so it has a thread
+ *  or a project. Anything else, like "feedback on the plan is in Slack", is undefined and the model decides. */
 export function feedback(said: string | undefined, known: (name: string) => boolean): Feedback | undefined {
 	if (!said || !/\bfeedback\b/i.test(said) || ENDS.test(said)) return;
-	const s = plain(said), riff = RIFF.test(said);
-	for (const r of PIN) { const m = r.exec(s), app = m?.[1] && known(m[1]) ? m[1] : m?.[2]; if (app && !/^(?:it|this|that|these|those)$/i.test(app)) return { kind: "pin", app: app.replace(/^(?:the|my) | (?:app|site|page|project)$/gi, ""), text: "" }; }
+	const s = plain(said);
+	for (const r of PIN) { const m = r.exec(s), app = m?.[1] && known(m[1]) ? m[1] : m?.[2]; if (app && !/^(?:it|this|that|these|those)$/i.test(app)) return { kind: "pin", app: bare(app), text: "" }; }
 	const how = HOW.exec(s);
-	if (how) { const app = (how[1] ?? how[2])?.replace(/^(?:the|my) | (?:app|site|page|project)$/gi, ""); return !app || known(app) ? { kind: "status", ...app && { app }, text: "" } : undefined; }
-	let app = riff ? "Riff" : undefined, rest = new RegExp(`^${LEAD}feedback\\b(.*)$`, "is").exec(s)?.[1];
-	if (rest === undefined) { // "Jam feedback, the kit list jumps"
-		const m = /^(?:the |my )?((?:[^\s,.:;!?]+ ){1,4}?)feedback\b(.*)$/is.exec(s); if (!m || !known(m[1].trim())) return;
-		app = m[1].trim(); rest = m[2];
-	}
-	const paused = /^\s*[^\p{L}\p{N}\s'’"“]/u.test(rest); rest = rest.replace(/^[^\p{L}\p{N}]+/u, "").replace(/^then\b[\s,:]*/i, "");
-	if (!paused && NOUN.test(rest)) return;
-	const on = app ? undefined : /^(?:on|for|about|regarding)\s+(?:the |my |our )?(.+)$/is.exec(rest)?.[1];
-	if (on) {
-		const words = on.split(/\s+/); // the longest name he has something by, up to the first pause
-		for (let n = Math.min(4, words.length); n && !app; n--) {
-			const name = words.slice(0, n).join(" ").replace(/[^\p{L}\p{N}]+$/u, "").replace(/['’]s$/, "");
-			if (!/[,.:;!?](?=\s)/.test(name) && known(name)) { app = name; rest = words.slice(n).join(" ").replace(/^(?:app|site|website|page|project)\b/i, ""); }
-		}
-		// A name nothing goes by. Asking beats sending it to the wrong place.
-		const other = app ? undefined : /^(\p{Lu}[\p{L}\p{N}'’&-]*(?: [\p{L}\p{N}'’&-]+){0,3})\s*(?:[:,;.—–-]\s+(.*)|\W*$)/su.exec(on); if (other) { app = other[1]; rest = other[2] ?? ""; }
-	}
-	return { kind: /[\p{L}\p{N}]/u.test(rest) ? "send" : "what", ...app && { app }, text: rest.trim() };
+	if (how) { const app = (how[1] ?? how[2]) && bare(how[1] ?? how[2]); return !app || known(app) ? { kind: "status", ...app && { app }, text: "" } : undefined; }
+	const riff = RIFF.test(said), m = GIVEN.exec(riff ? said.replace(RIFF, "feedback") : s); if (!m || m[1] && m[2]) return;
+	const name = bare(m[1] ?? m[2] ?? ""), app = riff ? "Riff" : /^(?:this|here|it)$/i.test(name) ? "" : name, text = m[3] ?? ""; if (app && !known(app)) return;
+	return { kind: /[\p{L}\p{N}]/u.test(text) ? "send" : "what", ...app && { app }, text: text.trim() };
 }
 
 /** What the app or page in front may be called as a project. A page on somebody else's site only counts by its address. */
@@ -58,8 +56,6 @@ const NOTE = (name: string) => `Feedback on ${name}, from using it. First check 
 type Saved = { pins: Record<string, { name: string; thread: Thread }>; /** Apps where plain "feedback" is about Riff, by his own answer. */ riff: string[]; /** What his last feedback was about. */ last?: string };
 const at = (t?: Thread) => t && `${t.environmentId ?? ""}/${t.threadId}`;
 export class Pins {
-	/** He was asked what the feedback is, so what he says next is it. */
-	asked?: { at: number; app?: string };
 	#memory: Saved = { pins: {}, riff: [] };
 	constructor(private path: string | null) {}
 	/** Read each time, so it can also be edited by hand. */
@@ -79,8 +75,7 @@ export class Pins {
 	/** `thread` is where the model would send it, for feedback he put some other way. */
 	hear(words: string | undefined, thread?: string): Feedback | undefined {
 		const f = feedback(words, this.known); if (f || !words) return f;
-		if (this.asked && Date.now() - this.asked.at < 30_000 && !ENDS.test(words) && !/^\W*(?:no|nope|nah|nothing|none|cancel|stop|wait)\b[^ ]*\W*$/i.test(words)) return { kind: "send", text: words, app: this.asked.app };
-		const m = /^(?:(.+?) )?feedback$/i.exec(thread ?? ""); if (m && (!m[1] || this.known(m[1]))) return { kind: "send", text: words, ...m[1] && { app: m[1] } };
+		const m = /^(?:the |my )?(?:(.+?) )?feedback$/i.exec(thread ?? ""); if (m && (!m[1] || this.known(m[1]) || !titled(thread!).length)) return { kind: "send", text: words, ...m[1] && { app: m[1] } };
 	}
 	/** "feedback" or "Jam feedback" as the name of a thread. By itself it's wherever his last feedback went. */
 	named(name: string) {
@@ -97,7 +92,6 @@ export class Pins {
 	}
 	/** Where it goes, or the likeliest threads to ask about, once. Never a new thread. */
 	where(f: Feedback, front: Front, words: string): { thread: Thread; held: Held } {
-		this.asked = undefined;
 		const about = this.about(f, front), held = { words, note: NOTE(about.name), feedback: about }, thread = this.#thread(about.key); if (thread) return { thread, held };
 		const own = projectThreads(about.name), near = jobThreads(about.name), riff = about.key === "riff" ? undefined : this.#thread("riff");
 		const some = (own.length ? own : near.target ? [near.target] : near.choices).filter(t => at(t) !== at(riff)).slice(0, riff ? 3 : 4), names = called(some.map(threadPlace));
