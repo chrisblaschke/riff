@@ -95,6 +95,7 @@ private struct SessionSettings: View {
     @State private var problem = ""
     @State private var address = Link.address
     @State private var speaking = Voice.speaking
+    @State private var asks = Safety.few ? "few" : "all"
     @State private var microphones = Microphone.all()
 
     var body: some View {
@@ -120,6 +121,12 @@ private struct SessionSettings: View {
                 Picker("Spoken replies", selection: $speaking) {
                     Text("With headphones").tag(Voice.Speaking.headphones); Text("Always").tag(Voice.Speaking.always); Text("Never").tag(Voice.Speaking.never)
                 }.labelsHidden().fixedSize().onChange(of: speaking) { Voice.speaking = speaking }
+            }
+            GridRow {
+                Text("Ask me before")
+                Picker("Ask me before", selection: $asks) {
+                    Text("Anything risky").tag("all"); Text("Publishing, buying, deleting, new people").tag("few")
+                }.labelsHidden().fixedSize().onChange(of: asks) { UserDefaults.standard.set(asks, forKey: "asks"); session.shareAsks() }
             }
             GridRow {
                 Text("Server")

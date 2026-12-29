@@ -3,7 +3,8 @@ import { chop } from "../server/mac/chops.ts";
 import { measure, sampling, sounding } from "../server/mac/sound.ts";
 
 test("hearing a sound doesn't grant permission to keep a sample", () => {
-	for (const words of ["No, no, no!", "Very very very slowly", "That sounds like a good idea.", "What do I sound like?"]) expect(sounding(words)).toBe(false);
+	for (const words of ["No, no, no!", "Very very very slowly", "That sounds like a good idea.", "What do I sound like?", "Sounds like it", "Sounds like that fixed it", "Hey Riff, like, open the settings", "Riff goes quiet after a while"]) expect(sounding(words)).toBe(false);
+	expect(sounding("Hey Riff like this")).not.toBe(true); expect(sounding("Sounds like wah wah wah")).toBe(true);
 	for (const words of ["Make a sound like wah wah wah", "Don't sample my voice", "Make the drums go like this"]) expect(sampling(words)).toBe(false);
 	expect(sampling("Chop up my voice at this speed")).toBe(true);
 });

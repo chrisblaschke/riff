@@ -1,4 +1,5 @@
 // The Mac's one conversation, through the real session with a scripted Astra, Mac app, page and T3.
+import { forGood } from "../server/mac/list.ts";
 import { afterEach, expect, mock, test } from "bun:test";
 import { rmSync } from "node:fs";
 
@@ -848,4 +849,8 @@ test("an id from another window isn't used, and nothing is handed in over a ques
 	expect(await go([{ act: "click", on: "k9" }])).toBe("stale"); expect(sent).toEqual([]);
 	expect(await go(form)).toBe("done"); now = { ...front, controls: [...front.controls, 'k3 button "Accept cookies"'] }; sent.length = 0;
 	expect(await go(form)).toBe("stale"); expect(sent.filter(c => c.message === "do").map(c => c.steps.length)).toEqual([1]);
+});
+test("asked to ask less, Riff still asks before what can't be taken back, and nothing else", () => {
+	for (const s of ["Delete the old one?", "Publish it now?", "Should I buy two?", "Click to confirm: go on?", "Empty the trash?", "Push it live?"]) expect([s, forGood.test(s)]).toEqual([s, true]);
+	for (const s of ["Send that to the thread?", "Merge the branch?", "Move it to the Trash?", "Turn on screen recording for it?", "Remove the border?", "Reset the zoom?"]) expect([s, forGood.test(s)]).toEqual([s, false]);
 });

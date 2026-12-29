@@ -58,6 +58,44 @@ enum Safety {
 
     /// Why a control with this name needs approval, or nil.
     static func risk(label text: String) -> String? { find(label, text).map { "it says \"\($0)\"" } }
+    // ---- Asking less
+    /// He can choose to be asked only before what nobody can take back: publishing, buying, deleting for good, and a message to someone he doesn't often write to.
+    static var few: Bool { UserDefaults.standard.string(forKey: "asks") == "few" }
+    /// Who he often writes to, as Messages names them. Only on this Mac, and only he fills it in.
+    private static var regulars: Set<String> { Set((UserDefaults.standard.stringArray(forKey: "regulars") ?? []).map { $0.lowercased() }) }
+    private static let final = make(#"""
+        \b(delet(e|es|ed|ing)|eras(e|es|ed|ing)|destroy(s|ed|ing)?|wip(e|es|ed|ing)|discard(s|ed|ing)?|permanently|overwrit\w*|don['’]t\ save|without\ saving|(empty|empties|emptying)\ (the\ )?(trash|bin)|
+        clear\ (all|history|data|browsing)|close\ (your\ |the\ |my\ )?account|
+        buy(s|ing)?|bought|purchas(e|es|ed|ing)|pay(s|ing)?|payment|check\ ?out|subscrib(e|es|ing)|donat(e|es|ing)|withdraw|transfer\ (money|funds)|place\ (an\ |the\ |your\ )?order|order\ now|book\ now|
+        publish(es|ed|ing)?|tweet(s|ed|ing)?|post(s|ed|ing)?|deploy(s|ed|ing)?|make\ public|go(es)?\ live|push\ (it\ )?(live|to\ prod\w*))\b
+        """#)
+    private static let sending = make("\\b(send(s|ing)?|submit(s|ting)?|repl(y|ies)|invit(e|es|ing))\\b")
+    private static let destructive = make(#"\b(rm|rmdir|unlink|shred|truncate|mkfs\w*|dd|srm)\ |\ delete\b|git\ clean|reset\ +hard|(force|\ f)\b.*\bpush|push\b.*\ (force|f)\b|drop\ (table|database|schema)|delete\ from|erase|publish|deploy|\bprod\b"#)
+    private static let agents = ["com.openai.chat", "com.anthropic.claude", "com.t3tools"], agentSites = make("\\b(chat\\ ?gpt|claude|gemini|t3\\ code)\\b")
+
+    /// The same question when he wants to be asked less. `names` are on the thing itself, `what` is Riff's description, `reason` is about the action, and `command` is what a terminal would run.
+    static func finalRisk(pid: pid_t, web: Bool, title: String, names: [String], dialog: String?, what: String, reason: String?, marked: Bool, command: String?) -> String? {
+        let agent = listed(pid, agents) || web && find(agentSites, title) != nil
+        if let word = names.lazy.filter({ $0.count <= 40 || $0 == dialog }).compactMap({ find(final, $0) }).first {
+            return "it says \"\(word)\"" // a long name is a row or a title, not a button
+        }
+        if agent { return nil } // his own agents: a message there reaches nobody else
+        if let word = find(final, what) { return "Riff's description says \"\(word)\"" }
+        if isTerminal(pid) {
+            guard let command else { return nil }
+            return command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Riff can't read the command it runs" : find(destructive, " " + command).map { "the command has \"\($0)\"" }
+        }
+        if bundle(pid) == "com.apple.MobileSMS", isRegular(title) { return nil }
+        if marked { return "Riff marked it as risky" }
+        if let reason, reason.contains("send") || reason.contains("undo") { return reason }
+        return names.lazy.compactMap { find(sending, $0) }.first.map { "it says \"\($0)\"" }
+    }
+    /// Everyone in the conversation, so a group with a stranger in it still asks.
+    private static func isRegular(_ title: String) -> Bool {
+        let people = clean(title).components(separatedBy: CharacterSet(charactersIn: ",&")).map { $0.trimmingCharacters(in: .whitespaces).lowercased() }.filter { !$0.isEmpty }
+        return !people.isEmpty && people.allSatisfy(regulars.contains)
+    }
+
     // Only in a click description, not a control label, dialog, or key action. Ignore
     // a read-only disclaimer, not the rest of the sentence ("delete … without sending anything").
     static func clickRisk(_ text: String) -> String? {

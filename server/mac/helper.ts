@@ -6,6 +6,7 @@ import { isStep, markRisk, type Step, type View } from "./plan.ts";
 
 type Ask = { thread?: unknown; action?: unknown; app?: unknown; window?: unknown; steps?: unknown; doing?: unknown; text?: unknown };
 type Host = {
+	/** He asked for fewer questions, so the app alone decides. */ few?: () => boolean;
 	listening(): boolean;
 	/** The run Riff gave this thread, while it's running. */
 	job(thread: string): string | undefined;
@@ -83,7 +84,7 @@ export class Helper {
 		for (const s of steps) {
 			if (s.app || s.window !== undefined) { at = s.window !== undefined ? { window: s.window } : { app: s.app }; name = s.app ?? name; }
 			else if (s.act !== "open" && s.act !== "switch") { if (at.app) s.app = at.app; else if (at.window !== undefined) s.window = at.window; else throw new Error("Nothing was done. Look first with riff-mac see APP, or give the steps an app."); }
-			markRisk(s, name);
+			if (!this.host.few?.()) markRisk(s, name);
 		}
 		const before = this.#view, outcomes: object[] = []; let status = "done", i = 0, error: string | undefined;
 		// A few at a time, so what he says lands between them.

@@ -16,7 +16,7 @@ export type Sound = {
 // ---- Is it one?
 
 /** About a sound, so he may have made it even if nothing legible follows. */
-const SURE = /\b(?:(?:sounds?|noises?|synth|bass(?:line)?|lead|beat|rhythm|melody|tune|drums?|riff|groove|chorus|hook) (?:that |should |to |which )?(?:(?:sounds?|go(?:es)?|going|is|be) )?(?:kind of |sort of |more |just |a bit )?like|(?:go(?:es)?|going) like|(?:beat|bass(?:line)?|melody|rhythm|tune|drums?|riff|groove|hook|kick|snare|lead) (?:that )?(?:goes|should go|to go)|vocal chops?|beat ?box(?:ing)?|(?:i['’]?m|i['’]ll|let me) (?:humming|hum|singing|sing)|(?:at|in|to|with) (?:this|that|the same) (?:exact )?(?:speed|tempo|rhythm|timing|pace|groove|melody|tune))\b/i;
+const SURE = /\b(?:(?:sounds?|noises?|synth|bass(?:line)?|lead|beat|rhythm|melody|tune|drums?|(?<=\b(?:a|the|my|this|that|guitar|bass|synth) )riff|groove|chorus|hook) (?:that |should |to |which )?(?:(?:sounds?|go(?:es)?|going|is|be) )?(?:kind of |sort of |more |just |a bit )?like|(?:go(?:es)?|going) like|(?:beat|bass(?:line)?|melody|rhythm|tune|drums?|(?<=\b(?:a|the|my|this|that|guitar|bass|synth) )riff|groove|hook|kick|snare|lead) (?:that )?(?:goes|should go|to go)|vocal chops?|beat ?box(?:ing)?|(?:i['’]?m|i['’]ll|let me) (?:humming|hum|singing|sing)|(?:at|in|to|with) (?:this|that|the same) (?:exact )?(?:speed|tempo|rhythm|timing|pace|groove|melody|tune))\b/i;
 /** Only a sound when what follows is one. */
 const MAYBE = /\b(?:like(?: this| that| so)?|goes|chop(?:s|ped|ping)?|hum(?:med|ming)?|beats?|rhythm|over and over|imitate|mimic|loop(?:ed)?|samples?|sing|say(?:ing)?|do|make|play|add|put)\b/i;
 /** These alone are worth measuring the recording for. */
@@ -37,7 +37,7 @@ function repeated(words: string[]) {
 }
 /** No file tool on a plain imitation. Only offer it on an explicit request for a sample. */
 export const sampling = (text: string) => /\b(?:chop(?:s|ping)?|sampl(?:e|es|ing)|(?:use|loop|cut|save|record) (?:my|this) (?:voice|vocal|word|phrase))\b/i.test(text) && !/\b(?:don['’]?t|do not|never|without|no) (?:\w+ ){0,3}(?:chop|sampl|record|use|save|loop|cut)/i.test(text);
-const plainTalk = /\b(?:(?:this|that|it) sounds like (?:a|an|the|you|we|they|he|she|i)\b|what (?:do|does|did) .{1,40} sound like\b)/i;
+const plainTalk = /\b(?:(?:this|that|it) sounds like (?:a|an|the|you|we|they|he|she|i)\b|(?:^|[.!?] )(?:\w+[, ]+)?sounds like (?:an?|the|it|that|this|you|we|they|he|she|i|so|some\w+|no\w*)\b|what (?:do|does|did) .{1,40} sound like\b)/i;
 /** He's about to make one: what he has said so far stops right where the sound would come. */
 export const cued = (text: string) => { const last = text.trim().split(/\s+/).slice(-9).join(" "), m = SURE.exec(last); return !!m && !plainTalk.test(last) && last.slice(m.index + m[0].length).split(/\s+/).filter(Boolean).length < 2; };
 /** Whether he may be making a sound, going by the words alone. `true` settles it, `"maybe"` needs the recording to agree. */

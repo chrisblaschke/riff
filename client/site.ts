@@ -169,7 +169,7 @@ export function attach(tell: (m: object) => void, onReady: () => void) {
 				if (!node) return { t: "loose" };
 				return { t: "text", el: node.parentElement!, node, orig: node.nodeValue!, want: /^\s*/.exec(node.nodeValue!)![0] + op.text + /\s*$/.exec(node.nodeValue!.trimStart())![0] };
 			}
-			if (op.t === "attr") return /^(on|data-r)/i.test(op.name) || (/^(href|src)$/i.test(op.name) && /^\s*javascript:/i.test(op.value ?? "")) ? { t: "loose" } : { t: "attr", el, name: op.name, orig: el.getAttribute(op.name), want: op.value };
+			if (op.t === "attr") return /^data-r/i.test(op.name) || runs(op.name, op.value ?? "") ? { t: "loose" } : { t: "attr", el, name: op.name, orig: el.getAttribute(op.name), want: op.value };
 			const made: Element[] = [];
 			if (op.t === "insert" || op.t === "replace") for (const c of [...new DOMParser().parseFromString(op.html, "text/html").body.children]) { harmless(c); if (c.parentNode) made.push(document.importNode(c, true)); }
 			const ref = op.t === "move" || op.t === "copy" ? byId(op.ref) : undefined;
@@ -353,11 +353,14 @@ export function attach(tell: (m: object) => void, onReady: () => void) {
 	}
 	const fresh = (n: Node) => { const c = document.importNode(n, true); if (n.nodeType === 1) adopt(n as Element, c as Element); return c; };
 	/** New markup may have been steered by the page's own text, and this is the real site, so nothing in it may run. */
+	function runs(name: string, value: string) {
+		return /^(?:on|srcdoc$)/i.test(name) || /(?:href|src|action|data|to|from|values)$/i.test(name) && value.replace(/[\t\n\r]/g, "").split(";").some(v => /^[\s\0-\x1f]*(?:javascript:|vbscript:|data:(?:text\/(?:html|xml)|application\/|image\/svg))/i.test(v));
+	}
 	function harmless(root: Element) {
 		for (const e of [root, ...root.querySelectorAll("*")]) {
-			if (/^(?:script|base|meta|object|embed)$/i.test(e.localName)) { e.remove(); continue; }
-			for (const { name, value } of [...e.attributes]) if (/^(?:on|srcdoc$)/i.test(name) || /^[\s\0-\x1f]*(?:javascript|data:text\/html)/i.test(value.replace(/[\t\n\r]/g, "")) && /(?:href|src|action|data|to|from|values)$/i.test(name)) e.removeAttribute(name);
-			if (e.localName === "template") for (const c of [...(e as HTMLTemplateElement).content.children]) harmless(c);
+			if (/^(?:script|base|meta|object|embed|iframe|frame|animate|set)$/i.test(e.localName)) { e.remove(); continue; }
+			for (const { name, value } of [...e.attributes]) if (runs(name, value)) e.removeAttribute(name);
+			if (e instanceof HTMLTemplateElement) for (const c of [...e.content.children]) harmless(c);
 		}
 	}
 	const links = () => [...document.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]')].filter(l => URL.parse(l.href)?.origin === location.origin && !l.dataset.riffOld);

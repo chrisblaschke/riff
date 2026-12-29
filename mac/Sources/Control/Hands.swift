@@ -466,6 +466,10 @@ final class Hands: @unchecked Sendable {
         if why == nil, let element = target?.element, names.contains(where: Safety.isVague) {
             why = dialog(around: element).flatMap(Safety.risk(sentence:)).map { _ in "of what the dialog says" }
         }
+        if why != nil, Safety.few {
+            let words = names.contains(where: Safety.isVague) ? target?.element.flatMap(dialog(around:)) : nil
+            why = Safety.finalRisk(pid: pid, web: target?.web ?? false, title: window?.title ?? "", names: names + [words].compactMap { $0 }, dialog: words, what: what, reason: reason, marked: step.risky == true, command: runs(step, target))
+        }
         // A step with an approval must be the one he approved, even if it looks harmless now.
         if why == nil, step.approval == nil { job.authorized = true; return }
 
@@ -499,6 +503,16 @@ final class Hands: @unchecked Sendable {
         throw Refusal("\(shown), needs the user's approval.\(changed)", status: "needs approval")
     }
 
+    /// What a terminal would run: the typed lines, the clipboard, or the line the cursor is on. Nil when the step runs nothing.
+    private func runs(_ step: Step, _ target: Target?) -> String? {
+        switch step.act {
+        case "type": return step.text.flatMap { $0.contains(where: \.isNewline) ? $0 : nil }
+        case "menu": return NSPasteboard.general.string(forType: .string)
+        case "keys": return target?.element?.string(kAXValueAttribute).map { String($0.trimmingCharacters(in: .whitespacesAndNewlines).split(whereSeparator: \.isNewline).last ?? "") } ?? ""
+        case "drag": return ""
+        default: return nil
+        }
+    }
     /// The words in the dialog that holds a button, since "OK" says nothing by itself.
     private func dialog(around element: Element) -> String? {
         var step: Element? = element

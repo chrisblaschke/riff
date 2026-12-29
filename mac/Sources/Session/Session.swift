@@ -362,9 +362,10 @@ final class Session: ObservableObject, @unchecked Sendable {
 
     // MARK: the server
 
+    func shareAsks() { send(["type": "asks", "asks": Safety.few ? "few" : "all"]) }
     private func opened() {
         var hello = Control.shared.reply(to: Data(#"{"message":"status"}"#.utf8), from: .riff)
-        hello = ["type": "hello", "build": build, "can": ["bar", "end", "burst", "chat", "list"], "displays": hello["displays"] ?? [], "apps": Apps.shared.names()]
+        hello = ["type": "hello", "build": build, "can": ["bar", "end", "burst", "chat", "list"], "displays": hello["displays"] ?? [], "apps": Apps.shared.names(), "asks": Safety.few ? "few" : "all"]
         send(hello)
         var on = false, known = false, company = false, muted = false
         live.change { $0.ready = true; muted = $0.muted; $0.working = false; on = $0.on; known = $0.answered; company = $0.company }

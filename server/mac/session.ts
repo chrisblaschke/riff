@@ -17,7 +17,7 @@ import { aboutSend, meant, mixedSide, onlyWhere, Which, type Held, type To } fro
 import type { AppState } from "../t3/app.ts";
 import { address, chrome, folderNumber, type Folder, type Tab, type Websites } from "./website.ts";
 import { Timing } from "./timing.ts";
-import { lasting, List } from "./list.ts";
+import { forGood, lasting, List } from "./list.ts";
 export { lasting };
 import { Speech } from "../speech.ts";
 import { appList, type App } from "./apps.ts";
@@ -256,7 +256,7 @@ export class MacSession {
 		tabs?.use(this.list);
 		this.helper = new Helper(new Control(frame => this.#send(frame), () => {}, words => this.#say(words), this.list, tabs && ((step, signal) => tabs.press(step, signal))), {
 			find: (words, app) => this.list.find(words, app, this.#control.view),
-			listening: () => this.listening, job: thread => worker?.runFor(thread), show: doing => this.#helping(doing),
+			few: () => !!this.brain?.few, listening: () => this.listening, job: thread => worker?.runFor(thread), show: doing => this.#helping(doing),
 			say: words => { if (!this.#turn || this.#turn.acted) this.#caption(words, "riff"); }, allow: (question, signal) => this.#allow(question, signal),
 		});
 	}
@@ -653,6 +653,8 @@ export class MacSession {
 			this.#control.ready();
 		}
 		if ((m.type === "hello" || m.type === "apps") && Array.isArray(m.apps)) this.#apps = appList(m.apps);
+		if ((m.type === "hello" || m.type === "asks") && this.brain) this.brain.few = m.asks === "few";
+		if (m.type === "asks") return;
 		if (m.type === "hello") {
 			this.#can = Array.isArray(m.can) ? m.can : [];
 			if (Array.isArray(m.displays)) this.#displays = m.displays.filter((d: any) => Array.isArray(d?.frame) && d.frame.length === 4);
@@ -1178,7 +1180,7 @@ export class MacSession {
 			const now: Said = said = { audio: input.audio, typed: input.typed, ...input.clicked && { clicked: true }, heard: h?.text, at: Date.now(), items: [], about: [window?.app, address(window?.url) && URL.parse(window.url)?.host].filter(Boolean).join(", ") || undefined };
 			/** On a call other people are heard all the time. Otherwise he mutes when he isn't talking to Riff, so what it hears is his and for
 			 *  it unless both the voice and the words say not, and nothing waits seconds to find out. */
-			const guarded = this.#company;
+			const guarded = this.#company, grave = brain.few ? forGood : lasting;
 			const foreign = () => guarded ? heardAs.voice === "else" || !!h && heardAs.to === "other" : heardAs.voice === "else" && heardAs.to === "other";
 			/** The rest of what he says to someone else isn't for Riff. If he's only paused, it still gets the usual moment to join up. */
 			const unwait = () => { turn.waiting = false; if (heardAs.voice === "else") { this.#hush(turn); return this.#state("idle"); } this.#send({ type: "state", state: "idle", doing: "" }); setTimeout(() => { if (mine() && !turn.acted && !this.#mic?.speaking) { this.#hush(turn); this.#state("idle"); } }, 3000); };
@@ -1257,7 +1259,7 @@ export class MacSession {
 			const refused = async (strict: "strict" | "written" | "panel" | "seen" | "light", name: string, /** His pick of a thread, which is compared by what it picks. */ picking = false): Promise<Done | undefined> => {
 				if (input.typed) return;
 				if (name === "job" && quick()) strict = "seen";
-				if (strict === "light") strict = !guarded && h && !doubt && !brain.needsClick && !lasting.test([h.text, turn.asked, brain.askedBefore(now), question?.question].filter(Boolean).join(" ")) ? "seen" : "strict";
+				if (strict === "light") strict = !guarded && h && !doubt && !brain.needsClick && !grave.test([h.text, turn.asked, brain.askedBefore(now), question?.question].filter(Boolean).join(" ")) ? "seen" : "strict";
 				const panel = strict === "panel"; if (panel) strict = "written";
 				if (doubt && strict === "seen") strict = "written"; // it may be hearing itself, and that listen is already in
 				// A risky step (`panel`) waits for his click whatever anyone said, and a no from the second listen takes that away again.
@@ -1273,8 +1275,8 @@ export class MacSession {
 					if (heardAs.to === "riff") this.#caption("That didn’t sound like you, so nothing was done.", "riff");
 					return cancelResult(`Not done: that wasn't ${OWNER} talking to you.`);
 				}
-				if (strict === "seen" && !(name === "job" && heardAs.voice === "else")) return;
-				if (heardAs.voice === "else") { // it has waited by now, so this costs nothing
+				if (strict === "seen" && !(name === "job" && (heardAs.voice === "else" || heardAs.to === "other" && heardAs.voice !== "his"))) return;
+				if (heardAs.voice === "else" || strict === "seen" && heardAs.to === "other" && heardAs.voice !== "his") { // it has waited by now, so this costs nothing
 					this.#caption("That didn’t sound like you, so nothing was done.", "riff");
 					return cancelResult(`Not done: that wasn't ${OWNER} talking to you.`);
 				}
@@ -1294,11 +1296,11 @@ export class MacSession {
 				const previous = (s?: string) => reporting ? priorQuestion(s, now.heard!) : s;
 				// A whole request of his own for T3 isn't a yes to whatever was asked before, and he can take it back.
 				// Not when he was told to click, or if any of it could be a yes or more than a message.
-				if (name === "job" && !guarded && !question && heardAs.voice === "his" && heardAs.to === "riff" && plain(now.heard).length > 5 && !mayAgree(now.heard) && !lasting.test(now.heard.replace(/\b(?:send|sent|post)\b/gi, ""))
+				if (name === "job" && !guarded && !question && heardAs.voice === "his" && heardAs.to === "riff" && plain(now.heard).length > 5 && !mayAgree(now.heard) && !grave.test(now.heard.replace(/\b(?:send|sent|post)\b/gi, ""))
 					&& !/click to confirm/i.test([turn.asked, brain.askedBefore(now)].join(" ")) && await alike?.catch(() => 0)! >= HIS) return;
 				// Feedback is never a yes to something else, whatever T3 or Riff last asked him.
 				const asked = name === "job" && (fed(now.heard) || /^What’s the feedback\b/.test(turn.asked ?? "")) ? "" : [previous(turn.asked), previous(brain.askedBefore(now)), question?.question, ...question?.options ?? []].filter(Boolean).join(" ");
-				if (asked && (lasting.test(asked) || lasting.test(now.heard) || guarded && heardAs.voice !== "his" && (plain(now.heard).length <= 5 || agreeing.test(now.heard))) || guarded && notHis()) brain.needsClick = true;
+				if (asked && (grave.test(asked) || grave.test(now.heard) || guarded && heardAs.voice !== "his" && (plain(now.heard).length <= 5 || agreeing.test(now.heard))) || guarded && notHis()) brain.needsClick = true;
 				if (brain.needsClick) return { failed: true, out: "Not done yet: this needs his click. Use ask to put the question again, starting with 'Click to confirm:', with options he can click. Only his click counts." };
 				if (guarded && heardAs.to !== "riff") return { failed: true, out: `Not done yet: it isn't clear that was ${OWNER} talking to you. Ask him first, in one short question that says what you'd do.` };
 			};
@@ -1427,7 +1429,7 @@ export class MacSession {
 					app ||= shown?.front?.window?.app ?? "";
 					for (const s of steps) {
 						if (s.act === "open" || s.act === "switch") app = s.app ?? app;
-						markRisk(s, s.app ?? app);
+						if (!brain.few) markRisk(s, s.app ?? app); // the app sees where it goes, and what a terminal would run
 						if (copy && draft(s, app)) s.text = copy.text(s.text);
 					}
 					const sends = (s: Step) => s.act === "type" && /[\r\n]/.test(s.text ?? ""), no = await spoken(steps.some(s => sends(s) && !s.risky) ? "written" : steps.some(s => s.risky) ? "panel" : "seen", "mac"); if (no) return no;
@@ -1599,7 +1601,8 @@ export class MacSession {
 					// His word for it, or the model's when he put it another way. Moving the last one there is the worker's job.
 					const f = direct === true ? fed(words) ?? (still(words) ? begun : undefined) : fed(words, meant(words) || redirect === true ? undefined : route.thread);
 					// It's fixed and shipped with nobody asking him again, so a voice unlike his needs the better listen to say it was him. That goes for the model too.
-					if (f && !input.typed && heardAs.voice !== "his" && !((await alike?.catch(() => 0) ?? 0) >= HIS)) { this.#caption("That didn’t sound like you, so nothing was sent.", "riff"); return cancelResult(`Not sent: that didn't sound like ${OWNER}.`); }
+					const toFeedback = !!f || [((m) => m?.to === "named" ? m.name : undefined)(meant(words)), route.thread].some(n => n && this.worker!.feedback?.named(n));
+					if (toFeedback && !input.typed && heardAs.voice !== "his" && !((await alike?.catch(() => 0) ?? 0) >= HIS)) { this.#caption("That didn’t sound like you, so nothing was sent.", "riff"); return cancelResult(`Not sent: that didn't sound like ${OWNER}.`); }
 					// Without the model, it has to be plain that it's feedback and that he was talking to Riff.
 					if (direct === true && (!f || !input.typed && !quick() && heardAs.to !== "riff")) return { failed: true, out: `Not sent. What was heard: "${words}". If he's giving feedback, call job with thread 'feedback' or '<app> feedback'. If not, do what he asked, or ignore it if he wasn't talking to you.` };
 					if (f?.kind === "status") return { failed: true, out: "Not sent: he's asking how his feedback is going. Use job_status." };
@@ -1631,7 +1634,8 @@ export class MacSession {
 					const { worker } = this, early = direct === true && !input.typed ? worker.sends.last : undefined;
 					if (early) void hearing?.then(async () => {
 						if (early.state !== "sent" || worker.sends.last !== early) return;
-						const why = heardAs.voice === "else" || heardAs.to === "other" && heardAs.voice !== "his" ? "That didn’t sound like you." : confirmed && !still(now.heard!) ? "That wasn’t feedback." : "";
+						const later = confirmed ? fed(now.heard!) : undefined, place = (f: Parameters<typeof worker.feedback.about>[0]) => worker.feedback.about(f, front()).key;
+						const why = heardAs.voice === "else" || heardAs.to === "other" && heardAs.voice !== "his" ? "That didn’t sound like you." : confirmed && (!still(now.heard!) || later && later.kind !== "send") ? "That wasn’t feedback." : later && place(later) !== place(f!) ? "That was for another app, so say it again." : "";
 						if (why) this.#caption(`${why} ${await worker.takeBack()}`, "riff");
 						else if (confirmed && gist(words) !== gist(now.heard!)) await worker.reheard(early, now.heard!, data);
 					}).catch(e => { console.warn("mac feedback:", e.message); this.#say("I heard your feedback better a moment later, but couldn’t correct it in T3."); });
