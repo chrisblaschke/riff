@@ -1,6 +1,6 @@
 // The Mac's one conversation, through the real session with a scripted Astra, Mac app, page and T3.
 import { forGood } from "../server/mac/list.ts";
-import { afterEach, expect, mock, test } from "bun:test";
+import { afterEach, expect, mock, spyOn, test } from "bun:test";
 import { rmSync } from "node:fs";
 
 mock.module("../server/vad.ts", () => ({ FRAME: 512, Vad: { create: async () => ({ async score(pcm: Int16Array) { return pcm[0] ? 1 : 0; }, reset() {} }) } }));
@@ -52,6 +52,31 @@ function fakePage() {
 	return p as typeof p & { now?: () => any };
 }
 const fakeWorker = (over = {}) => { const w = { stops: 0, jobs: [] as string[], answers: [] as string[], asked: undefined as any, busy: false, news: undefined, resume() {}, told() {}, stop() { w.stops++; return true; }, async start(_: string, _d: object, _s: AbortSignal, note: string) { w.jobs.push(note); }, async answer(_: object, a: any) { w.answers.push(a.words); }, ...over }; return w; };
+
+test("a corrected vocal cue replaces a text plan; only a sound follow-up gets the reference", async () => {
+	const ears = await import("../server/ears/index.ts");
+	let words = "Add a layer";
+	const local = spyOn(ears, "hear").mockImplementation(() => ({ close() {}, push: (_, __, ___, dip) => dip && Promise.resolve({ text: words, words: [{ text: words, ms: 0 }], final: true }) }));
+	const burst = { act: "burst", on: "k1", grid: [8, 1], rows: { 0: "x." }, what: "Four accents" };
+	const a = app([async () => { await Bun.sleep(80); return [call("mac", { steps: [click] })]; }, [call("mac", { steps: [burst], last: true })], "Set.", "OK", "OK"], { heard: [words, ...Array(4).fill("bop")].join(" ") });
+	const recordings = (n: number) => a.sent[n].at(-1).content.filter((p: any) => p.type === "input_audio");
+	try {
+		for (let i = 0; i < 64; i++) {
+			const pcm = Int16Array.from({ length: 320 }, (_, j) => i % 16 < 10 ? 1 + 9000 * Math.cos(j * Math.PI / 40) : 1);
+			a.mac.receive(new Uint8Array(pcm.buffer));
+		}
+		a.frames(35, false); await until(() => a.captions().some(t => t.includes("heard it play back")));
+		expect(a.batches).toHaveLength(1); expect(recordings(0)).toHaveLength(0); expect(recordings(1)).toHaveLength(1);
+		expect(JSON.stringify(a.sent[1])).toContain("MEASURED");
+		expect(a.outs().join()).toContain("Burst sent, not verified");
+		expect(JSON.stringify(a.sent[2].at(-1))).toContain("SCREEN");
+		(a.brain as any).hear = async () => ({ words, voice: "his", to: "riff" });
+		words = "Softer"; a.say(); await until(() => a.sent.length === 4); await a.idle();
+		expect(recordings(3)).toHaveLength(2);
+		words = "Show settings"; a.say(); await until(() => a.sent.length === 5);
+		expect(recordings(4)).toHaveLength(0); expect(JSON.stringify(a.brain.log())).not.toContain("input_audio");
+	} finally { a.mac.close(); local.mockRestore(); }
+});
 
 test("asked to stop listening, Riff mutes him", async () => {
 	expect(["Ignore me.", "Riff, ignore me for a minute", "Hold on, I'm talking to someone else.", "Mute my mic please", "I'm not talking to you"].every(w => leaveMe.test(w))).toBe(true);

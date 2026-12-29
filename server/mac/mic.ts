@@ -40,6 +40,15 @@ export class Mic {
 		const to = Math.min(this.#end, this.#voice + PAUSE);
 		return to <= this.#last.upTo ? t.audio : this.#pcm.slice(t.start * 16 - this.#origin, to - this.#origin);
 	}
+	/** A short listen after a visible Play action, from this same open mic. Never fetch earlier room audio. */
+	async playback(after: number, signal: AbortSignal) {
+		const end = after + 3000;
+		if (end > this.ms) await Bun.sleep(end - this.ms);
+		signal.throwIfAborted();
+		if (this.#off || this.#speaking || this.ms - after < 500 || after * 16 < this.#origin) return;
+		const pcm = this.#pcm.slice(after * 16 - this.#origin, Math.min(this.#end, end * 16) - this.#origin);
+		if (pcm.reduce((s, x) => s + x * x, 0) / pcm.length > Math.max(50, this.#room * .2) ** 2) return pcm;
+	}
 	/** He has said "it goes like this", so what comes next may be a hum or a beat, which the detector doesn't take for a voice. For a few seconds, loudness decides. */
 	sounds() { if (this.#sounds > this.#fed) return; this.#sounds = this.#fed + 2500 * 16; this.#upTo = this.#fed + 15_000 * 16; }
 	close() { if (this.#off) return; this.#off = true; this.#ear?.close(); this.#release?.(); this.#last?.abort.abort(); this.#pcm.fill(0); }

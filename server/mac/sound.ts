@@ -10,7 +10,7 @@ export type Hit = { from: number; to: number; at: number; db: number; /** MIDI n
 export type Grid = { bpm: number; /** Sixteenths from the first hit. */ steps: number[]; /** Mean distance from those steps in ms. */ off: number; swing?: number };
 export type Sound = {
 	hits: Hit[]; /** The hits that belong to the imitation rather than the request, by index. */ from: number; to: number;
-	again?: Again; grid?: Grid;
+	again?: Again; grid?: Grid; /** Hits per repeat when the rhythm itself repeats. */ cycle?: number;
 };
 
 // ---- Is it one?
@@ -36,17 +36,22 @@ function repeated(words: string[]) {
 	return best;
 }
 /** No file tool on a plain imitation. Only offer it on an explicit request for a sample. */
-export const sampling = (text: string) => /\b(?:chop(?:s|ping)?|sampl(?:e|es|ing)|(?:use|loop|cut|save|record) (?:my|this) (?:voice|vocal|word|phrase))\b/i.test(text) && !/\b(?:don['’]?t|do not|never|without|no) (?:\w+ ){0,3}(?:chop|sampl|record|use|save|loop|cut)/i.test(text);
+export const sampling = (text: string) => /\b(?:(?:chop|sample|use|loop|cut|save|record) (?:up )?(?:my|this) (?:voice|vocal|word|phrase)|(?:chop|sample) me)\b/i.test(text) && !/\b(?:don['’]?t|do not|never|without|no) (?:\w+ ){0,3}(?:chop|sampl|record|use|save|loop|cut)/i.test(text);
 const plainTalk = /\b(?:(?:this|that|it) sounds like (?:a|an|the|you|we|they|he|she|i)\b|(?:^|[.!?] )(?:\w+[, ]+)?sounds like (?:an?|the|it|that|this|you|we|they|he|she|i|so|some\w+|no\w*)\b|what (?:do|does|did) .{1,40} sound like\b)/i;
 /** He's about to make one: what he has said so far stops right where the sound would come. */
-export const cued = (text: string) => { const last = text.trim().split(/\s+/).slice(-9).join(" "), m = SURE.exec(last); return !!m && !plainTalk.test(last) && last.slice(m.index + m[0].length).split(/\s+/).filter(Boolean).length < 2; };
+export const cued = (text: string) => {
+	const last = text.trim().split(/\s+/).slice(-12).join(" "), m = SURE.exec(last);
+	return !plainTalk.test(last) && (!!m && last.slice(m.index + m[0].length).split(/\s+/).filter(Boolean).length < 2 || /\b(?:sound|beat|rhythm|melody)\b.{0,50}\blike\W*$/i.test(last));
+};
+/** Only alongside a recent vocal example in this same window. */
+export const revising = (words: string) => /^\W*(?:(?:no|actually|make (?:it|that|them)|a little|a bit)[, ]+)*(?:(?:shorter|longer|faster|slower|softer|louder|quieter|higher|lower|brighter|darker|punchier|closer together|further apart)\W*$|(?:more like|it (?:should|needs to) (?:be|go|sound))\b)/i.test(words);
 /** Whether he may be making a sound, going by the words alone. `true` settles it, `"maybe"` needs the recording to agree. */
 export function sounding(text: string): boolean | "maybe" {
 	if (text.length > 600 || plainTalk.test(text)) return false;
 	const words = text.split(/[\s,.…!?;:]+|(?<=\p{L})[-–—]+(?=\p{L})/u).map(bare).filter(Boolean), run = repeated(words), odd = words.filter(w => NOISE.test(w) && !DOUBLED.test(w)).length;
 	const own = words.slice(run.at, run.at + run.size), chant = run.n >= 3 && !own.every(w => DOUBLED.test(w)), noise = run.n >= 2 && own.every(w => NOISE.test(w));
 	if (sampling(text) && /\b(?:my voice|me|like this|this word|this phrase)\b/i.test(text)) return true;
-	const cue = SURE.test(text);
+	const cue = SURE.test(text) || /\b(?:sound|beat|rhythm|melody)\b.{0,50}\blike\b/i.test(text);
 	if (chant || noise && (run.n > 2 || cue || MAYBE.test(text)) || cue && (odd > 0 || run.n > 1)) return true;
 	// "A sound like" with nothing legible after it: what he did there wasn't words.
 	if (cue && /\b(?:like(?: this| that| so)?|goes|speed|tempo|rhythm|timing|pace|groove|melody|tune|box(?:ing)?|chops?|humming|hum|singing|sing|it|this|go)\W*$/i.test(text)) return true;
@@ -253,6 +258,67 @@ export function tempo(at: number[]): Grid | undefined {
 	return { ...grid, ...(swing > .53 && swing < .72 && gaps.every((g, i) => Math.abs(g / (gaps[0] + gaps[1]) - (i % 2 ? 1 - swing : swing)) < .05) && { swing: Math.round(swing * 100) }) };
 }
 
+/** Percussive phrases. Look for the same attacks, accents and gaps one whole phrase later, not
+ * a single pulse. A sustained backing track may have plenty of peaks but very few fresh attacks. */
+function rhythm(f: Frames, parts: ReturnType<typeof split>, hits: Hit[], pcm: Int16Array): Sound | undefined {
+	const sharp = parts.map(({ at, peak, to }) => {
+		const top = f.db[peak];
+		if (top - Math.min(...f.db.subarray(Math.max(0, at - 6), at + 1)) < 10) return 0;
+		while (peak < to && f.db[peak] > top - 6) peak++;
+		return peak - at >= 3 && peak - at <= 20 ? peak : 0;
+	});
+	// Similarity of level-normalised spectra. Leave single words and simple swing to repeats().
+	const shape = (j: number, b: number) => Math.exp((f.bands[j][b] - f.db[j] * Math.LN10 / 10) / 2);
+	const similarity = (a: number, b: number) => {
+		let d = 0; for (let k = 0; k < BANDS; k++) d += shape(parts[a].peak, k) * shape(parts[b].peak, k);
+		return d;
+	};
+	let best: { start: number; end: number; size: number } | undefined;
+	for (let size = 3; size <= 8; size++) {
+		let start = 0;
+		for (let i = 0; i < parts.length; i++) {
+			const p = parts[i], q = parts[i - size];
+			if (!sharp[i]) { start = i + 1; continue; }
+			if (i - start < size) continue;
+			const gap = p.at - q.at;
+			if (similarity(i, i - size) < .82 || Math.abs(hits[i].db - hits[i - size].db) > 6 || gap > 450) { start = i - size + 1; continue; }
+			if (i - start > size && Math.abs(gap - (parts[i - 1].at - parts[i - size - 1].at)) > 6) start = i - size;
+			if (i + 1 - start < 2 * size || best && i - start <= best.end - best.start) continue;
+			const gaps = parts.slice(start, start + size).map((x, j) => parts[start + j + 1].at - x.at);
+			const short = Math.min(...gaps), long = Math.max(...gaps);
+			if (short >= 9 && long > Math.max(short * 1.5, short + 12)) best = { start, end: i, size };
+		}
+	}
+	if (!best) return;
+	const { end, size } = best;
+	let { start } = best;
+	const like = mean(parts.slice(start + size, end + 1).map((_, i) => similarity(start + i, start + i + size)));
+	for (let i = start; i <= end; i++) {
+		const h = hits[i], notes = [20, 40, 60].map(t => pitchAt(pcm, h.at + t));
+		h.from = h.at - MS; h.to = sharp[i] * MS;
+		if (notes.every(n => n !== undefined)) h.pitch = [notes[0], notes[1], notes[2]];
+	}
+	// A pickup masked by playback may have no level rise. Require a treble attack where
+	// later cycles predict it; borrow its envelope from a clean repetition, not the backing.
+	if (start && (end - start + 2) % size === 0) {
+		const next = hits[start + size - 1], expected = Math.round((hits[start].at - (hits[start + size].at - next.at)) / MS);
+		const high = (k: number) => f.bands[k].subarray(BANDS * .65).reduce((s, v) => s + Math.exp(v), 0);
+		let at = -1, most = high(next.at / MS) * .1;
+		for (let j = Math.max(2, expected - 4); j <= Math.min(f.n - 1, expected + 4); j++) {
+			const rise = high(j) - 3 * high(j - 2);
+			if (rise > most) { at = j * MS; most = rise; }
+		}
+		if (at > 0 && at < hits[start].from && at >= (hits[start - 2]?.at ?? 0)) hits[--start] = { ...next, at, from: at - MS, to: at + next.to - next.at, said: undefined };
+	}
+	const own = hits.slice(start, end + 1), times = own.map(h => h.at), units = own.filter((_, i) => i % size === 0 && i + size <= own.length);
+	const at = units.map(h => h.at), gaps = at.slice(1).map((t, i) => t - at[i]), gap = median(gaps);
+	const again = { at, from: units.map(h => h.from), to: units.map((_, i) => own[(i + 1) * size - 1].to), best: units.length - 1, gap, spread: Math.max(...gaps.map(g => Math.abs(g - gap))) / gap, like };
+	// Fold before snapping: a slightly rushed or late hit shouldn't change steps next bar.
+	const phase = times.slice(0, size).map((_, j) => median(units.map((u, i) => times[i * size + j] - u.at)));
+	const grid = tempo(times.map((_, i) => Math.floor(i / size) * gap + phase[i % size]));
+	return { hits, from: start, to: end, again, grid, cycle: size };
+}
+
 /** Everything that can be read off the recording. `words` are the ones written down as he spoke, timed from its start. */
 export function measure(pcm: Int16Array, words: Word[] = []): Sound | undefined {
 	const f = frames(pcm), parts = split(f); if (!parts.length) return;
@@ -263,6 +329,7 @@ export function measure(pcm: Int16Array, words: Word[] = []): Sound | undefined 
 		return { from: a, to: b, at: at * MS, db: f.db[peak], bright: [slice(from + 1, at), Math.max(...middle), slice(to - Math.max(2, (to - at) * .2), to)],
 			...(pitch.length > 1 && { pitch: [notes[0] ?? pitch[0], notes[1] ?? pitch[0], notes[2] ?? pitch.at(-1)!] as [number, number, number] }), said: said(a, b) };
 	});
+	const pattern = rhythm(f, parts, hits, pcm); if (pattern) return pattern;
 	// What follows the request: "like", "at this speed", "it goes".
 	const plain = text.join(" "), cue = [...plain.matchAll(/\b(?:sounds? like|like (?:this|that|so)|goes(?: like)?|like|(?:this|that|same) (?:speed|tempo|rhythm|melody|tune)|beat ?box|hum|sing) ?/g)].map(m => plain.slice(0, m.index! + m[0].length).trim().split(" ").length);
 	// The transcript may start at the second or third wah. Don't discard good audio waiting for that word.
@@ -307,7 +374,18 @@ export function songTempo(controls: unknown) {
 	}
 }
 export function describe(s: Sound, song?: number): string {
-	const { hits, again, grid } = s, r = Math.round, own = hits.slice(s.from, s.to + 1), at = again?.at ?? own.map(h => h.at), loud = Math.max(...own.map(h => h.db)), lines = [
+	const { hits, again, grid, cycle } = s, r = Math.round, own = hits.slice(s.from, s.to + 1), at = again?.at ?? own.map(h => h.at), loud = Math.max(...own.map(h => h.db));
+	if (cycle && again) {
+		const steps = grid?.steps ?? (song && placed(own.map(h => h.at), song).steps);
+		return [
+			`Vocal rhythm ${own[0].from}-${own.at(-1)!.to} ms: ${own.length} hits, ${cycle} per phrase, ${again.at.length} full phrases. Ignore surrounding speech and playback.`,
+			`Onsets from first hit (ms): ${own.map(h => h.at - own[0].at).join(", ")}.`,
+			steps && `${grid ? `Fitted tempo ${grid.bpm.toFixed(1)} BPM` : "Nearest steps"}${song ? ` (app currently ${song} BPM)` : ""}, sixteenths from 0: ${steps.join(", ")}.`,
+			"Each hit: duration ms, relative level, pitch, brightness Hz (start/brightest/end):",
+			...own.map((h, i) => `${i + 1}: ${h.to - h.at} ms ${r(h.db - loud)} dB ${h.pitch?.map(note).join(">") ?? "unclear"} ${h.bright.map(r).join(">")}`),
+		].filter(Boolean).join("\n");
+	}
+	const lines = [
 		`Taken for the sound he makes: ${again?.from[0] ?? own[0].from} to ${again?.to.at(-1) ?? own.at(-1)!.to} ms (hits marked *).`,
 		again ? `The same thing ${at.length} times: ${at.map((t, i) => `${again.from[i]}-${again.to[i]}`).join(", ")} ms. ${r(again.gap)} ms apart, within ${r(again.spread * 100)}%.` : `Not one thing repeated. The hits land at ${at.join(", ")} ms.`,
 		grid ? `His speed: ${grid.bpm.toFixed(1)} BPM, on sixteenths ${grid.steps.join(", ")} counted from 0${grid.swing ? `, swung ${grid.swing}%` : ""} (within ${r(grid.off)} ms).` : ""];
@@ -319,11 +397,11 @@ export function describe(s: Sound, song?: number): string {
 }
 
 /** What goes with the recording when he may be making a sound. Only then, so nothing else has to read it. */
-export const GUIDE = `HE MAY BE MAKING A SOUND with his voice: an imitation, a beat, a tune, or a word to chop up. Listen to the recording. If it's only talk, ignore this and do what he asks as usual.
-- Tell the request from the sound. MEASURED (data) has exact times, so take the rhythm from it and not from your own count. The words written down can miss or invent repeats. You judge what the sound is: a brightness that rises and falls in each hit is a filter opening, steady pitch is a note, unpitched is a drum or noise.
-- Make it in the app in front, with its own controls where he can see it, so he learns how. Notes or steps go in as one burst on the sixteenths given, for the song's tempo if it has one. Then the character: instrument or preset, filter, envelope, LFO, glide. A wah needs a filter that opens and closes on every hit. Leave the song's tempo alone unless it's empty or he asks.
-- His own voice only becomes a sample when he wants that ("chop it", "use my voice"): then call chops once, bring its file in, and place it. Otherwise don't call it. Prefer the single cut and visible steps when all the hits fit. If the pattern runs past the visible grid or falls between its steps, import the whole loop and trigger it once instead of losing hits.
-- End with one short sentence saying what you set and where, so he could do it himself. Don't claim to have heard the app play.`;
+export const GUIDE = `Listen for his demonstration, not speech or speaker bleed. If it's just talk, answer normally.
+- His voice is a guide, NOT the instrument. Work visibly with the app's own sounds and controls. No code, external files, voice copy or imports. Only an explicit request to sample his own voice permits chops and importing that cut.
+- For a beat, try a built-in pattern with the same gaps, then shape drums and synths: e.g. soft kick, accented snare, hats and bass that fit. Match timbre, pitch motion, filter, envelopes and velocity. Turn note preview off while editing.
+- Keep ALL measured onsets, unequal gaps, accents and short durations across bars. Check any stated BPM against the performance. If they disagree preserve his timing and tell him. Don't retime an existing song without permission.
+- Check the resulting grid after every burst. Count actual notes and lengths, not events sent. Repair only visible omissions. Play through the app, call playback immediately, stop and compare by ear. Fix mismatches. If unheard say so. Finish briefly; no last:true.`;
 
 // ---- His voice as a sample
 

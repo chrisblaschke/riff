@@ -23,7 +23,9 @@ export function chop(pcm: Int16Array, s: Sound, w: Wanted) {
 	const steps = w.steps?.length ? [...new Set(w.steps.map(Number))].filter(k => Number.isFinite(k) && k >= 0 && k < 256).sort((a, b) => a - b) : undefined; if (w.steps?.length && !steps!.length) throw new Error("steps are sixteenths, from 0 to 255");
 	const chopped = cut(pcm, from, to), first = hits.find(h => h.at >= from - 5 && h.at < to), lead = Math.min(80, Math.max(0, (first?.at ?? from) - from));
 	const land = units.map(u => u.at), bpm = Math.round((w.bpm ?? grid?.bpm ?? 120) * 100) / 100, step = 15_000 / bpm;
-	const on = steps ?? placed(land, bpm).steps;
+	// A rhythm chop contains a whole phrase. Trigger it once per cycle on the fitted grid,
+	// not at independently rounded offsets that drift across bars.
+	const on = steps ?? (s.cycle && grid ? units.map((_, i) => grid.steps[i * s.cycle!]) : placed(land, bpm).steps);
 	// The sampler gets the nearest steps. The ready-to-drop loop keeps his actual timing, including swing.
 	const at = steps ? steps.map(k => k * step) : land.map(t => t - land[0]);
 	const bars = Math.max(1, Math.ceil((at.at(-1)! + Math.min(chopped.length / 16, again?.gap ?? Infinity) - 10) / (16 * step)));

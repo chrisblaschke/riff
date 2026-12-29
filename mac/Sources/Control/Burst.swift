@@ -27,7 +27,7 @@ extension Hands {
                 try act(n)
             } catch {
                 let refusal = (error as? Again)?.refusal ?? error as? Refusal
-                throw Refusal("\(refusal?.why ?? error.localizedDescription) \(n) of \(count) were done\(n > 0 ? ", so go on with \"skip\":\(n)" : "").", status: refusal?.status ?? "failed")
+                throw Refusal("\(refusal?.why ?? error.localizedDescription) \(n) of \(count) were sent\(n > 0 ? ", so go on with \"skip\":\(n)" : "").", status: refusal?.status ?? "failed")
             }
             out.did = n + 1
             if now() < next { Signals.shared.pause(next - now()) }
@@ -132,7 +132,13 @@ extension Hands {
         repeat {
             _ = Element.app(target.pid).hit(target.point)  // makes Chromium catch up
             Signals.shared.pause(0.06)
-            if let after = try? camera.window(window, keep: false) { same = sent.filter { (after.difference(from: before, at: strokes[$0].from, theirs: strokes[$0].from, radius: radius) ?? 0) < 0.02 } }
+            if let after = try? camera.window(window, keep: false) {
+                // A selection highlight at the start of a failed drag isn't evidence of its length.
+                func unchanged(_ point: CGPoint) -> Bool {
+                    (after.difference(from: before, at: point, theirs: point, radius: radius) ?? 0) < 0.02
+                }
+                same = sent.filter { unchanged(strokes[$0].from) || strokes[$0].to.map(unchanged) == true }
+            }
             if same.isEmpty || (same.count == last && same.count < sent.count) { break }
             last = same.count
         } while now() < over + 0.6 && !job.stopAsked
@@ -140,8 +146,8 @@ extension Hands {
         out.actMs = ((now() - start) * 1000).tenths
         // A covered page may not be drawn at all, but still says what changed.
         let changes = same.count == sent.count ? baseline.flatMap { b in reader.read(window, milliseconds: 200)?.changes(since: b, tell: reader.registry.tell) } ?? [] : []
-        out.changed = ["\(sent.count - same.count) of \(sent.count) spots look different"] + (same.isEmpty || same.count == sent.count ? [] : ["no change at " + same.prefix(16).map { "[\(hits[$0].map { String(format: "%g", $0) }.joined(separator: ","))]" }.joined(separator: " ") + (same.count > 16 ? " and \(same.count - 16) more" : "")]) + changes.prefix(12)
-        if same.count * 2 <= sent.count || !changes.isEmpty { out.status = "done" } else { out.status = "couldn't confirm"; out.why = "All of them were sent, but most spots look the same as before." }
+        out.changed = ["\(sent.count - same.count) of \(sent.count) sent strokes show pixel changes, not proof of placement"] + (same.isEmpty || same.count == sent.count ? [] : ["unconfirmed at " + same.prefix(16).map { "[\(hits[$0].map { String(format: "%g", $0) }.joined(separator: ","))]" }.joined(separator: " ") + (same.count > 16 ? " and \(same.count - 16) more" : "")]) + changes.prefix(12)
+        if same.isEmpty { out.status = "done" } else { out.status = "couldn't confirm"; out.why = "Sent all inputs, but couldn't verify every spot. Check the result before continuing." }
     }
 
     // MARK: Keys

@@ -17,7 +17,7 @@ riff-mac say "Drums are in. Bass next."
 
 **Changing his mind.** What he says about the job is held for the agent's next command and between steps, and nothing more is done until it has been read. T3 delivers it as a message as well, but only between tool calls.
 
-**Bursts.** `{"act":"burst"}` plays up to 400 clicks, short drags or keys on a grid in one step. `rows`, `notes`, `hits` and `repeat` are turned into a plain list by `server/mac/burst.ts` and played by `mac/Sources/Control/Burst.swift`, which looks at each spot just before clicking it, then counts at the end how many look different. In a Chromium page in the background, 64 buttons took 2.2 seconds (4.3 with the reading before and after), all correct. It stops at anything that needs approval, and says how many were done so that `skip` can go on from there. It needs a Riff.app that lists `"burst"` in its hello.
+**Bursts.** `{"act":"burst"}` plays up to 400 clicks, short drags or keys on a grid in one step. `rows`, `notes`, `hits` and `repeat` are turned into a plain list by `server/mac/burst.ts` and played by `mac/Sources/Control/Burst.swift`, which looks at each spot just before clicking it, then checks for pixel changes at each click and both ends of each drag. This isn't proof of placement: read back the grid and check for missing notes. In a Chromium page in the background, 64 buttons took 2.2 seconds (4.3 with the reading before and after), all correct. It stops at anything that needs approval, and says how many were sent so that `skip` can go on from there. It needs a Riff.app that lists `"burst"` in its hello.
 
 Drags in a web page or Chrome app need the real pointer, so they need `front:true` and wait whenever he moves the mouse.
 
