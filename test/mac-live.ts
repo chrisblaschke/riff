@@ -1,6 +1,7 @@
 // bun test/mac-live.ts [repeats] [--screen] [--interrupt] [--trace]. Real WebSocket, Pocket TTS -> Silero -> Astra;
 // synthetic Finder view and 40ms Mac responses. No real controls, files or microphone.
 import { speak } from "../server/pocket.ts";
+import { apart } from "./apart.ts";
 
 async function synth(words: string) {
 	const parts: Uint8Array[] = [];
@@ -22,7 +23,7 @@ if (process.argv.includes("--screen")) {
 	pictures.push({ picture: "p1", display: 1, width: 1280, height: 800, pointerInPicture: [400, 300], jpeg: img.stdout.toString("base64") });
 }
 const login = "simulation@example.invalid", trace = process.argv.includes("--trace");
-const server = Bun.spawn([process.execPath, "server/index.ts"], { env: { ...process.env, PORT: "0", RIFF_USERS: login, RIFF_MAC_TIMING: trace ? "1" : "0" }, stdout: "pipe", stderr: trace ? "inherit" : "ignore" });
+const server = Bun.spawn([process.execPath, "server/index.ts"], { env: { ...process.env, PORT: "0", RIFF_USERS: login, ...apart(), RIFF_MAC_TIMING: trace ? "1" : "0" }, stdout: "pipe", stderr: trace ? "inherit" : "ignore" });
 try {
 	const start = await server.stdout.getReader().read();
 	const port = /127\.0\.0\.1:(\d+)/.exec(new TextDecoder().decode(start.value))?.[1];

@@ -2,6 +2,7 @@
 // Replay the scoped real.ts bridge, without a Mac. Synthetic voice, screen and
 // 40ms native responses; the WS server, VAD, shortcuts and Astra are real.
 import { speak } from "../server/pocket.ts";
+import { apart } from "./apart.ts";
 import { windowPictures } from "../mac/session-test/window.ts";
 
 const legacy = process.argv.includes("--legacy"), trace = process.argv.includes("--trace");
@@ -35,7 +36,7 @@ async function synth(words: string) {
 	return { pcm, end };
 }
 const login = "replay@example.invalid";
-const server = Bun.spawn([process.execPath, "server/index.ts"], { env: { ...process.env, PORT: "0", RIFF_USERS: login, RIFF_MAC_TIMING: trace ? "1" : "0" }, stdout: "pipe", stderr: "inherit" });
+const server = Bun.spawn([process.execPath, "server/index.ts"], { env: { ...process.env, PORT: "0", RIFF_USERS: login, ...apart(), RIFF_MAC_TIMING: trace ? "1" : "0" }, stdout: "pipe", stderr: "inherit" });
 try {
 	const out = server.stdout.getReader(), start = await out.read();
 	const port = /127\.0\.0\.1:(\d+)/.exec(new TextDecoder().decode(start.value))?.[1];
